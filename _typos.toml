@@ -1,0 +1,26 @@
+# False positives reported by the nightly typo scan in llm-d-demos.
+# These are intentional identifiers/abbreviations in the demo code and in
+# embedded patch context, not misspellings. Keep them as-is.
+[default.extend-words]
+STRAT = "STRAT"
+pn = "pn"
+PN = "PN"
+ba = "ba"
+evn = "evn"
+strat = "strat"
+acount = "acount"
+ths = "ths"
+DELET = "DELET"
+erro = "erro"
+
+[default.extend-identifiers]
+STRAT = "STRAT"
+pn = "pn"
+PN = "PN"
+ba = "ba"
+evn = "evn"
+strat = "strat"
+acount = "acount"
+ths = "ths"
+DELET = "DELET"
+erro = "erro"
