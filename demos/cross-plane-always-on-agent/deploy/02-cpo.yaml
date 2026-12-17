@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: Apache-2.0
+# Cross-Plane Always-On Agent POC: Shared `xplane` CPO (Topology 1)
+#
+# Coordinates:
+#   - Plane A: Mid-LLM actor suspend + prewarm + idempotent replay store keyed
+#     by `X-Agent-Call-Id` via `ateapi-http` sidecar (`ateapi-http-bridge` on
+#     `:8089` -> `ATE_GRPC_ENDPOINT`) against Agent Substrate
+#     (`--in-actor-replay=true --prewarm-mode=open-loop-timer`).
+#     Works out of the box with upstream `guides/agent-substrate/router`
+#     (`UPSTREAM_LLMD_URL=http://agent-substrate-epp.<llmd-namespace>.svc.cluster.local:80`,
+#     defaulting to `llm-d-agent-substrate`).
+#   - Plane B: Mid-tool KV cache offload + prewarm via `SessionControlAPI`
+#     (`/v1alpha/sessions/{id}/{archive,prefetch}` on `SESSION_CONTROL_URL`,
+#     default `http://router-predictor-proxy:8086`).
+#   - Admin & observability APIs (`:9090`) for Prometheus/Grafana and benchmark/admin tools:
+#     `GET/POST /v1alpha/config`, `GET /v1alpha/metrics`, `GET /v1alpha/events`.
+#
+# Runs shared `xplane` CPO in Topology 1 in-actor replay mode.
+#
+# Expects:
+#   - ServiceAccount `cpo` granted `editor` on `${INTERACTIVE_ATESPACE}` in
+#     Agent Substrate access policy (or sharing `session-router` permissions).
+#   - Namespace label `ate.dev/api-access=true`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-agent
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cpo
+  template:
+    metadata:
+      labels:
+        app: cpo
+        app.kubernetes.io/part-of: cross-plane-always-on-agent
+    spec:
+      serviceAccountName: cpo
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: ateapi-http-bridge
+          image: ${ATEAPI_HTTP_BRIDGE_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - --addr=:8089
+            - --endpoint=${ATE_GRPC_ENDPOINT}
+            - --token-file=/var/run/ate/token
+            - --timeout=30s
+          ports:
+            - name: bridge
+              containerPort: 8089
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: bridge
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+        - name: xplane
+          image: ${XPLANE_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          args:
+            - --addr=:8085
+            - --admin-addr=:9090
+            - --infer-mode=direct-sync
+            - --infer-url=http://router-predictor-proxy:8086
+            - --router-plugin-url=http://router-predictor-proxy:8086
+            - --actor-backend=${CPO_ACTOR_BACKEND}
+            - --ate-endpoint=${ATE_API_ENDPOINT}
+            - --ate-token-file=/var/run/ate/token
+            - --kv-backend=session-control
+            - --session-control-url=${SESSION_CONTROL_URL}
+            - --atespace=${INTERACTIVE_ATESPACE}
+            - --atespaces=${INTERACTIVE_ATESPACE}
+            - --wake-url-template=${WAKE_URL_TEMPLATE}
+            - --in-actor-replay=true
+            - --prewarm-mode=open-loop-timer
+            - --prewarm-lead-ms=400
+            - --suspend-threshold-ms=500
+            - --kv-offload-threshold-ms=1500
+            - --replay-max-entries=4096
+            - --replay-max-bytes=67108864
+            - --replay-ttl=10m
+            - --drain-delay=2s
+            - --shutdown-grace=25s
+          ports:
+            - name: data
+              containerPort: 8085
+              protocol: TCP
+            - name: admin
+              containerPort: 9090
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+      volumes:
+        - name: ate-api
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: ca.crt
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: cpo
+  ports:
+    - name: data
+      port: 8085
+      targetPort: data
+      protocol: TCP
+    - name: admin
+      port: 9090
+      targetPort: admin
+      protocol: TCP
