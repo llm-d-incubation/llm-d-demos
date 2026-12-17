@@ -100,6 +100,53 @@
         "liu-cong",
         "seanhorgan"
       ]
+    },
+    {
+      "id": "disaggregated-coding-agent",
+      "path": "demos/disaggregated-coding-agent",
+      "title": "Disaggregated Coding Agent (Topology 2)",
+      "summary": "Zero-custom-code Topology 2 coding agent connecting local CLI harnesses (Codex CLI and OpenCode) and cloud multi-user frontends (google/adk-web, kagent, and LibreChat) directly to upstream llm-d EPP for inference and upstream agent-substrate/env (ate-env) native Streamable HTTP MCP for gVisor sandbox tool execution.",
+      "status": "experimental",
+      "capabilities": [
+        "session-aware-routing",
+        "precise-prefix-cache-routing",
+        "agentic-api",
+        "pod-snapshot"
+      ],
+      "modes": {
+        "simulator": {
+          "supported": false
+        },
+        "live": {
+          "supported": true,
+          "reference_environment": {
+            "platform": "GKE 1.32+ with Agent Substrate (ate-env, ate-api, atenet-router, gVisor runsc)",
+            "accelerators": [
+              "NVIDIA A100-SXM4-40GB GPUs"
+            ],
+            "engines": [
+              "vLLM behind llm-d-router"
+            ],
+            "model": "Qwen/Qwen3-32B"
+          }
+        }
+      },
+      "links": {
+        "guides": [
+          "https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate",
+          "https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate/modelserver",
+          "https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate/router",
+          "https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate/manifests",
+          "https://github.com/llm-d/llm-d/tree/main/guides/precise-prefix-cache-routing",
+          "https://github.com/llm-d/llm-d/tree/main/guides/optimized-baseline",
+          "https://github.com/agent-substrate/substrate",
+          "https://github.com/ai-on-gke/substrate-gke",
+          "https://github.com/agent-substrate/env"
+        ]
+      },
+      "maintainers": [
+        "liu-cong"
+      ]
     }
   ]
 }

@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+# Declarative kagent ModelConfig, RemoteMCPServer, and Agent CR wired directly
+# to upstream llm-d EPP (${EPP_URL}/v1) and upstream agent-substrate/env
+# native Streamable HTTP MCP (${ATE_ENV_URL}/v1alpha/envs/${ENV_ID}/mcp).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kagent-llmd-openai
+  namespace: ${KAGENT_NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+type: Opaque
+stringData:
+  OPENAI_API_KEY: "topo2-local-key"
+---
+apiVersion: kagent.dev/v1alpha2
+kind: ModelConfig
+metadata:
+  name: topo2-llmd-model
+  namespace: ${KAGENT_NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+spec:
+  provider: OpenAI
+  model: "${MODEL_NAME}"
+  apiKeySecret: kagent-llmd-openai
+  apiKeySecretKey: OPENAI_API_KEY
+  openAI:
+    baseUrl: "${EPP_URL}/v1"
+---
+apiVersion: kagent.dev/v1alpha2
+kind: RemoteMCPServer
+metadata:
+  name: ate-env-sandbox
+  namespace: ${KAGENT_NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+spec:
+  description: "Agent Substrate Environment (ate-env) native Streamable HTTP MCP server"
+  protocol: STREAMABLE_HTTP
+  url: "${ATE_ENV_URL}/v1alpha/envs/${ENV_ID}/mcp"
+  timeout: 30s
+  sseReadTimeout: 5m0s
+  terminateOnClose: true
+---
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: topo2-coding-agent
+  namespace: ${KAGENT_NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+spec:
+  description: >-
+    Topology 2 Split-Plane Coding Agent backed directly by upstream llm-d EPP
+    and upstream agent-substrate/env (ate-env) gVisor sandbox MCP.
+  type: Declarative
+  declarative:
+    modelConfig: topo2-llmd-model
+    stream: true
+    systemMessage: |
+      You are the Topology 2 Split-Plane Coding Agent running on Kubernetes.
+      All shell and file operations execute inside an Agent Substrate
+      Environment (`ate-env`) gVisor sandbox via native MCP (`shell`,
+      `read_file`, `write_file`), with inference served directly by llm-d.
+      Execute requested sandbox commands and report the exact output clearly.
+    tools:
+      - type: McpServer
+        mcpServer:
+          apiGroup: kagent.dev
+          kind: RemoteMCPServer
+          name: ate-env-sandbox
+          toolNames:
+            - shell
+            - read_file
+            - write_file
+    a2aConfig:
+      skills:
+        - id: gvisor-sandbox-exec
+          name: gVisor Sandbox Execution
+          description: Execute shell commands and read or write files inside an Agent Substrate ate-env gVisor sandbox via MCP.
+          tags:
+            - topology-2
+            - gvisor
+            - llm-d
+            - agent-substrate
+            - ate-env
+          examples:
+            - "Run uname -a && hostname in the sandbox and report the output."

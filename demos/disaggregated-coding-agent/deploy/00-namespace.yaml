@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Topology 2 Split-Plane Coding Agent: Namespace.
+# Inference uses upstream llm-d EPP (${EPP_URL}/v1) and sandboxed tool execution
+# uses upstream agent-substrate/env (`ate-env-api` at ${ATE_ENV_URL}) with the
+# upstream `ate-env` WorkerPool.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+    ate.dev/api-access: "true"

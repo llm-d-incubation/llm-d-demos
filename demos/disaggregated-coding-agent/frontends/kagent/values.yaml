@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Per-demo kagent provider overlay layered on shared/frontends/kagent/values-base.yaml.
+# Wired directly to upstream llm-d EPP (${EPP_URL}/v1).
+providers:
+  default: openAI
+  openAI:
+    provider: OpenAI
+    model: "${MODEL_NAME}"
+    apiKeySecretRef: kagent-openai
+    apiKeySecretKey: OPENAI_API_KEY
+    apiKey: "topo2-local-key"
+    config:
+      baseUrl: "${EPP_URL}/v1"
+      timeout: 180

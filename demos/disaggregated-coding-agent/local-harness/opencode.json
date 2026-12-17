@@ -1,0 +1,32 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "llmd-topo2": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llm-d Topology 2 (Qwen/Qwen3-32B)",
+      "options": {
+        "baseURL": "http://127.0.0.1:18080/v1",
+        "apiKey": "{env:TOPO2_API_KEY}"
+      },
+      "models": {
+        "Qwen/Qwen3-32B": {
+          "name": "Qwen/Qwen3-32B (llm-d EPP)",
+          "tool_call": true,
+          "reasoning": true,
+          "limit": {
+            "context": 32768,
+            "output": 4096
+          }
+        }
+      }
+    }
+  },
+  "model": "llmd-topo2/Qwen/Qwen3-32B",
+  "mcp": {
+    "ate-env-sandbox": {
+      "type": "remote",
+      "url": "http://127.0.0.1:18081/v1alpha/envs/topo2-sandbox/mcp",
+      "enabled": true
+    }
+  }
+}
