@@ -1,0 +1,699 @@
+{
+  "benchmark": "live_gke_topo2_fixed_capacity_sweep",
+  "timestamp_utc": "2026-12-15T01:05:16.044845+00:00",
+  "cluster": "gke-reference-8x-a100-cluster",
+  "atespace": "xplane-topo2",
+  "actor_template": "topo2-exec-actor",
+  "model": "Qwen/Qwen3-32B",
+  "fixed_pool": {
+    "worker_pool": "topo2-gvisor-pool",
+    "worker_replicas": 2,
+    "worker_cpu_limit": "4",
+    "worker_memory_limit": "8448Mi",
+    "actor_cpu_millicores": 2000,
+    "actor_memory_mib": 4096,
+    "fixed_max_simultaneous_running_actors": 4
+  },
+  "parameters": {
+    "concurrencies": [
+      4,
+      8,
+      12
+    ],
+    "arms": [
+      "baseline",
+      "o1_suspend",
+      "o1_o2_o3_frame1_stateless",
+      "full_cross_plane"
+    ],
+    "turns_per_session": 3,
+    "turn_timeout_s": 75.0
+  },
+  "pubsub_e2e_verification": {
+    "requests_total": 6,
+    "requests_succeeded": 6,
+    "requests_failed": 0,
+    "concurrency": 3,
+    "wall_seconds": 5.64,
+    "throughput_req_per_min": 63.83,
+    "latency_p50_ms": 2819.47,
+    "latency_p95_ms": 3205.66,
+    "latency_mean_ms": 2709.59,
+    "completion_tokens_total": 576,
+    "pubsub_published_delta": 6,
+    "pubsub_results_delivered_delta": 6,
+    "errors": []
+  },
+  "cells": [
+    {
+      "arm": "baseline",
+      "arm_label": "Baseline (Always-On)",
+      "concurrency": 4,
+      "wall_seconds": 36.179,
+      "sessions_target": 4,
+      "sessions_succeeded": 4,
+      "turns_target": 12,
+      "turns_completed": 12,
+      "user_throughput_turns_per_min": 19.9,
+      "turn_latency_p50_ms": 10875.19,
+      "turn_latency_p95_ms": 19262.55,
+      "infer_latency_p50_ms": 8634.84,
+      "tool_latency_p50_ms": 2237.54,
+      "wake_wait_p50_ms": 6.19,
+      "wake_wait_p95_ms": 9.69,
+      "ttft_p50_ms": 200.0,
+      "ttft_p95_ms": 6500.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 0,
+      "xplane_deltas": {
+        "infer_proxied": 16,
+        "tool_proxied": 12,
+        "actor_suspends": 0,
+        "actor_prewarms": 0,
+        "stateless_prewarms_skipped": 0,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 16,
+        "frame1_notifications_sent": 0,
+        "frame1_stateful": 0,
+        "frame1_stateless": 0,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 16
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 8,
+        "tools_stateless": 4,
+        "actor_suspends": 0,
+        "actor_prewarms": 0
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 242780.0,
+        "generation_tokens": 4078.0,
+        "prefix_cache_hit_rate": 0.735,
+        "kv_offload_gpu_to_cpu_bytes": 16819159040.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "o1_suspend",
+      "arm_label": "+O1 (Actor Suspend)",
+      "concurrency": 4,
+      "wall_seconds": 33.136,
+      "sessions_target": 4,
+      "sessions_succeeded": 4,
+      "turns_target": 12,
+      "turns_completed": 12,
+      "user_throughput_turns_per_min": 21.73,
+      "turn_latency_p50_ms": 10658.07,
+      "turn_latency_p95_ms": 16351.74,
+      "infer_latency_p50_ms": 8326.15,
+      "tool_latency_p50_ms": 2318.87,
+      "wake_wait_p50_ms": 96.15,
+      "wake_wait_p95_ms": 112.13,
+      "ttft_p50_ms": 195.45,
+      "ttft_p95_ms": 8000.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 4,
+      "xplane_deltas": {
+        "infer_proxied": 16,
+        "tool_proxied": 12,
+        "actor_suspends": 16,
+        "actor_prewarms": 0,
+        "stateless_prewarms_skipped": 0,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 16,
+        "frame1_notifications_sent": 0,
+        "frame1_stateful": 0,
+        "frame1_stateless": 0,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 16
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 8,
+        "tools_stateless": 4,
+        "actor_suspends": 16,
+        "actor_prewarms": 0
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 247131.0,
+        "generation_tokens": 3752.0,
+        "prefix_cache_hit_rate": 0.7346,
+        "kv_offload_gpu_to_cpu_bytes": 17171480576.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "o1_o2_o3_frame1_stateless",
+      "arm_label": "+O1+O2+O3 (Frame-1 + Stateless)",
+      "concurrency": 4,
+      "wall_seconds": 37.132,
+      "sessions_target": 4,
+      "sessions_succeeded": 4,
+      "turns_target": 12,
+      "turns_completed": 12,
+      "user_throughput_turns_per_min": 19.39,
+      "turn_latency_p50_ms": 9042.94,
+      "turn_latency_p95_ms": 17843.41,
+      "infer_latency_p50_ms": 6797.09,
+      "tool_latency_p50_ms": 2239.22,
+      "wake_wait_p50_ms": 6.63,
+      "wake_wait_p95_ms": 6.97,
+      "ttft_p50_ms": 200.0,
+      "ttft_p95_ms": 8000.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 4,
+      "xplane_deltas": {
+        "infer_proxied": 16,
+        "tool_proxied": 12,
+        "actor_suspends": 16,
+        "actor_prewarms": 8,
+        "stateless_prewarms_skipped": 4,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 16,
+        "frame1_notifications_sent": 12,
+        "frame1_stateful": 8,
+        "frame1_stateless": 4,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 16
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 8,
+        "tools_stateless": 4,
+        "actor_suspends": 16,
+        "actor_prewarms": 8
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 254927.0,
+        "generation_tokens": 3839.0,
+        "prefix_cache_hit_rate": 0.7349,
+        "kv_offload_gpu_to_cpu_bytes": 17683185664.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "full_cross_plane",
+      "arm_label": "+O1+O2+O3+O4 (Full Cross-Plane)",
+      "concurrency": 4,
+      "wall_seconds": 31.278,
+      "sessions_target": 4,
+      "sessions_succeeded": 4,
+      "turns_target": 12,
+      "turns_completed": 12,
+      "user_throughput_turns_per_min": 23.02,
+      "turn_latency_p50_ms": 9956.24,
+      "turn_latency_p95_ms": 16158.9,
+      "infer_latency_p50_ms": 7704.08,
+      "tool_latency_p50_ms": 2240.23,
+      "wake_wait_p50_ms": 6.46,
+      "wake_wait_p95_ms": 7.62,
+      "ttft_p50_ms": 188.64,
+      "ttft_p95_ms": 5750.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 4,
+      "xplane_deltas": {
+        "infer_proxied": 16,
+        "tool_proxied": 12,
+        "actor_suspends": 16,
+        "actor_prewarms": 8,
+        "stateless_prewarms_skipped": 4,
+        "kv_offloads": 12,
+        "kv_prefetches": 12,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 16,
+        "frame1_notifications_sent": 12,
+        "frame1_stateful": 8,
+        "frame1_stateless": 4,
+        "kv_prefetch_vllm_ok": 12,
+        "kv_offload_gated_requests": 0
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 8,
+        "tools_stateless": 4,
+        "actor_suspends": 16,
+        "actor_prewarms": 8
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 425804.0,
+        "generation_tokens": 3584.0,
+        "prefix_cache_hit_rate": 0.8459,
+        "kv_offload_gpu_to_cpu_bytes": 17158897664.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "baseline",
+      "arm_label": "Baseline (Always-On)",
+      "concurrency": 8,
+      "wall_seconds": 97.123,
+      "sessions_target": 8,
+      "sessions_succeeded": 4,
+      "turns_target": 24,
+      "turns_completed": 12,
+      "user_throughput_turns_per_min": 7.41,
+      "turn_latency_p50_ms": 10830.36,
+      "turn_latency_p95_ms": 25167.42,
+      "infer_latency_p50_ms": 15297.83,
+      "tool_latency_p50_ms": 2236.97,
+      "wake_wait_p50_ms": 7.72,
+      "wake_wait_p95_ms": 9.18,
+      "ttft_p50_ms": 225.0,
+      "ttft_p95_ms": 16666.67,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 4,
+      "xplane_deltas": {
+        "infer_proxied": 20,
+        "tool_proxied": 16,
+        "actor_suspends": 0,
+        "actor_prewarms": 0,
+        "stateless_prewarms_skipped": 0,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 20,
+        "frame1_notifications_sent": 0,
+        "frame1_stateful": 0,
+        "frame1_stateless": 0,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 20
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 12,
+        "tools_stateless": 4,
+        "actor_suspends": 0,
+        "actor_prewarms": 0
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 307684.0,
+        "generation_tokens": 4981.0,
+        "prefix_cache_hit_rate": 0.5906,
+        "kv_offload_gpu_to_cpu_bytes": 33000783872.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": [
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: "
+      ]
+    },
+    {
+      "arm": "o1_suspend",
+      "arm_label": "+O1 (Actor Suspend)",
+      "concurrency": 8,
+      "wall_seconds": 49.953,
+      "sessions_target": 8,
+      "sessions_succeeded": 8,
+      "turns_target": 24,
+      "turns_completed": 24,
+      "user_throughput_turns_per_min": 28.83,
+      "turn_latency_p50_ms": 11809.99,
+      "turn_latency_p95_ms": 27014.33,
+      "infer_latency_p50_ms": 9463.79,
+      "tool_latency_p50_ms": 2339.55,
+      "wake_wait_p50_ms": 110.16,
+      "wake_wait_p95_ms": 2199.01,
+      "ttft_p50_ms": 220.0,
+      "ttft_p95_ms": 14666.67,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 8,
+      "xplane_deltas": {
+        "infer_proxied": 32,
+        "tool_proxied": 24,
+        "actor_suspends": 32,
+        "actor_prewarms": 0,
+        "stateless_prewarms_skipped": 0,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 32,
+        "frame1_notifications_sent": 0,
+        "frame1_stateful": 0,
+        "frame1_stateless": 0,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 32
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 16,
+        "tools_stateless": 8,
+        "actor_suspends": 32,
+        "actor_prewarms": 0
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 486023.0,
+        "generation_tokens": 7820.0,
+        "prefix_cache_hit_rate": 0.7347,
+        "kv_offload_gpu_to_cpu_bytes": 33726398464.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "o1_o2_o3_frame1_stateless",
+      "arm_label": "+O1+O2+O3 (Frame-1 + Stateless)",
+      "concurrency": 8,
+      "wall_seconds": 53.523,
+      "sessions_target": 8,
+      "sessions_succeeded": 8,
+      "turns_target": 24,
+      "turns_completed": 24,
+      "user_throughput_turns_per_min": 26.9,
+      "turn_latency_p50_ms": 12759.76,
+      "turn_latency_p95_ms": 27601.34,
+      "infer_latency_p50_ms": 10514.92,
+      "tool_latency_p50_ms": 2246.18,
+      "wake_wait_p50_ms": 7.69,
+      "wake_wait_p95_ms": 1849.88,
+      "ttft_p50_ms": 200.0,
+      "ttft_p95_ms": 14666.67,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 8,
+      "xplane_deltas": {
+        "infer_proxied": 32,
+        "tool_proxied": 24,
+        "actor_suspends": 32,
+        "actor_prewarms": 10,
+        "stateless_prewarms_skipped": 8,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 32,
+        "frame1_notifications_sent": 23,
+        "frame1_stateful": 15,
+        "frame1_stateless": 8,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 32
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 16,
+        "tools_stateless": 8,
+        "actor_suspends": 32,
+        "actor_prewarms": 10
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 501461.0,
+        "generation_tokens": 8380.0,
+        "prefix_cache_hit_rate": 0.7352,
+        "kv_offload_gpu_to_cpu_bytes": 34749808640.0,
+        "kv_offload_cpu_to_gpu_bytes": 4194304.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "full_cross_plane",
+      "arm_label": "+O1+O2+O3+O4 (Full Cross-Plane)",
+      "concurrency": 8,
+      "wall_seconds": 49.934,
+      "sessions_target": 8,
+      "sessions_succeeded": 8,
+      "turns_target": 24,
+      "turns_completed": 24,
+      "user_throughput_turns_per_min": 28.84,
+      "turn_latency_p50_ms": 13119.46,
+      "turn_latency_p95_ms": 26920.73,
+      "infer_latency_p50_ms": 10827.31,
+      "tool_latency_p50_ms": 2248.8,
+      "wake_wait_p50_ms": 54.16,
+      "wake_wait_p95_ms": 1700.27,
+      "ttft_p50_ms": 192.86,
+      "ttft_p95_ms": 10666.67,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 8,
+      "xplane_deltas": {
+        "infer_proxied": 32,
+        "tool_proxied": 24,
+        "actor_suspends": 32,
+        "actor_prewarms": 8,
+        "stateless_prewarms_skipped": 8,
+        "kv_offloads": 24,
+        "kv_prefetches": 24,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 32,
+        "frame1_notifications_sent": 22,
+        "frame1_stateful": 14,
+        "frame1_stateless": 8,
+        "kv_prefetch_vllm_ok": 24,
+        "kv_offload_gated_requests": 0
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 16,
+        "tools_stateless": 8,
+        "actor_suspends": 32,
+        "actor_prewarms": 8
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 865031.0,
+        "generation_tokens": 8053.0,
+        "prefix_cache_hit_rate": 0.8464,
+        "kv_offload_gpu_to_cpu_bytes": 34728837120.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "baseline",
+      "arm_label": "Baseline (Always-On)",
+      "concurrency": 12,
+      "wall_seconds": 106.956,
+      "sessions_target": 12,
+      "sessions_succeeded": 4,
+      "turns_target": 36,
+      "turns_completed": 12,
+      "user_throughput_turns_per_min": 6.73,
+      "turn_latency_p50_ms": 15305.1,
+      "turn_latency_p95_ms": 34435.55,
+      "infer_latency_p50_ms": 30016.49,
+      "tool_latency_p50_ms": 2238.09,
+      "wake_wait_p50_ms": 6.19,
+      "wake_wait_p95_ms": 8.15,
+      "ttft_p50_ms": 250.0,
+      "ttft_p95_ms": 28000.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 8,
+      "xplane_deltas": {
+        "infer_proxied": 24,
+        "tool_proxied": 20,
+        "actor_suspends": 0,
+        "actor_prewarms": 0,
+        "stateless_prewarms_skipped": 0,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 24,
+        "frame1_notifications_sent": 0,
+        "frame1_stateful": 0,
+        "frame1_stateless": 0,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 24
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 16,
+        "tools_stateless": 4,
+        "actor_suspends": 0,
+        "actor_prewarms": 0
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 367938.0,
+        "generation_tokens": 6972.0,
+        "prefix_cache_hit_rate": 0.4942,
+        "kv_offload_gpu_to_cpu_bytes": 48758784000.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": [
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: ",
+        "turn 0 tool wait failed: "
+      ]
+    },
+    {
+      "arm": "o1_suspend",
+      "arm_label": "+O1 (Actor Suspend)",
+      "concurrency": 12,
+      "wall_seconds": 62.319,
+      "sessions_target": 12,
+      "sessions_succeeded": 12,
+      "turns_target": 36,
+      "turns_completed": 36,
+      "user_throughput_turns_per_min": 34.66,
+      "turn_latency_p50_ms": 13924.2,
+      "turn_latency_p95_ms": 39172.85,
+      "infer_latency_p50_ms": 11539.39,
+      "tool_latency_p50_ms": 2330.14,
+      "wake_wait_p50_ms": 107.44,
+      "wake_wait_p95_ms": 4869.29,
+      "ttft_p50_ms": 202.86,
+      "ttft_p95_ms": 24000.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 12,
+      "xplane_deltas": {
+        "infer_proxied": 48,
+        "tool_proxied": 36,
+        "actor_suspends": 48,
+        "actor_prewarms": 0,
+        "stateless_prewarms_skipped": 0,
+        "kv_offloads": 0,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 48,
+        "frame1_notifications_sent": 0,
+        "frame1_stateful": 0,
+        "frame1_stateless": 0,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 48
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 24,
+        "tools_stateless": 12,
+        "actor_suspends": 48,
+        "actor_prewarms": 0
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 752387.0,
+        "generation_tokens": 11770.0,
+        "prefix_cache_hit_rate": 0.7352,
+        "kv_offload_gpu_to_cpu_bytes": 52143587328.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "o1_o2_o3_frame1_stateless",
+      "arm_label": "+O1+O2+O3 (Frame-1 + Stateless)",
+      "concurrency": 12,
+      "wall_seconds": 66.428,
+      "sessions_target": 12,
+      "sessions_succeeded": 12,
+      "turns_target": 36,
+      "turns_completed": 36,
+      "user_throughput_turns_per_min": 32.52,
+      "turn_latency_p50_ms": 14666.16,
+      "turn_latency_p95_ms": 40906.82,
+      "infer_latency_p50_ms": 11827.73,
+      "tool_latency_p50_ms": 2249.76,
+      "wake_wait_p50_ms": 167.71,
+      "wake_wait_p95_ms": 3880.11,
+      "ttft_p50_ms": 202.86,
+      "ttft_p95_ms": 24000.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 12,
+      "xplane_deltas": {
+        "infer_proxied": 48,
+        "tool_proxied": 36,
+        "actor_suspends": 48,
+        "actor_prewarms": 10,
+        "stateless_prewarms_skipped": 12,
+        "kv_offloads": 10,
+        "kv_prefetches": 0,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 48,
+        "frame1_notifications_sent": 33,
+        "frame1_stateful": 21,
+        "frame1_stateless": 12,
+        "kv_prefetch_vllm_ok": 0,
+        "kv_offload_gated_requests": 48
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 24,
+        "tools_stateless": 12,
+        "actor_suspends": 48,
+        "actor_prewarms": 10
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 763592.0,
+        "generation_tokens": 12508.0,
+        "prefix_cache_hit_rate": 0.7356,
+        "kv_offload_gpu_to_cpu_bytes": 52848230400.0,
+        "kv_offload_cpu_to_gpu_bytes": 4194304.0
+      },
+      "errors": []
+    },
+    {
+      "arm": "full_cross_plane",
+      "arm_label": "+O1+O2+O3+O4 (Full Cross-Plane)",
+      "concurrency": 12,
+      "wall_seconds": 65.379,
+      "sessions_target": 12,
+      "sessions_succeeded": 12,
+      "turns_target": 36,
+      "turns_completed": 36,
+      "user_throughput_turns_per_min": 33.04,
+      "turn_latency_p50_ms": 15808.62,
+      "turn_latency_p95_ms": 38790.89,
+      "infer_latency_p50_ms": 12358.18,
+      "tool_latency_p50_ms": 2249.59,
+      "wake_wait_p50_ms": 140.93,
+      "wake_wait_p95_ms": 4326.81,
+      "ttft_p50_ms": 200.4,
+      "ttft_p95_ms": 16875.0,
+      "peak_running_actors": 4,
+      "peak_suspended_actors": 12,
+      "xplane_deltas": {
+        "infer_proxied": 48,
+        "tool_proxied": 36,
+        "actor_suspends": 48,
+        "actor_prewarms": 11,
+        "stateless_prewarms_skipped": 12,
+        "kv_offloads": 43,
+        "kv_prefetches": 37,
+        "control_errors_fail_open": 0
+      },
+      "gateway_deltas": {
+        "stream_requests": 48,
+        "frame1_notifications_sent": 36,
+        "frame1_stateful": 24,
+        "frame1_stateless": 12,
+        "kv_prefetch_vllm_ok": 37,
+        "kv_offload_gated_requests": 0
+      },
+      "tool_executor_deltas": {
+        "tools_stateful": 24,
+        "tools_stateless": 12,
+        "actor_suspends": 48,
+        "actor_prewarms": 11
+      },
+      "vllm_deltas": {
+        "prompt_tokens": 1335368.0,
+        "generation_tokens": 11972.0,
+        "prefix_cache_hit_rate": 0.8496,
+        "kv_offload_gpu_to_cpu_bytes": 53108277248.0,
+        "kv_offload_cpu_to_gpu_bytes": 0.0
+      },
+      "errors": []
+    }
+  ]
+}

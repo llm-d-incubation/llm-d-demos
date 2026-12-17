@@ -100,6 +100,55 @@
         "liu-cong",
         "seanhorgan"
       ]
+    },
+    {
+      "id": "cross-plane-disaggregated-agent",
+      "path": "demos/cross-plane-disaggregated-agent",
+      "title": "Cross-Plane Disaggregated Agent Optimization",
+      "summary": "Cross-plane O1-O4 optimization services (infer-gateway, tool-executor, exec-actor, xplane using shared/go/tracelab), fixed 4-slot gVisor pool, stateless tool pool (topo2-stateless-pool), and live fixed-capacity benchmark suite layered on top of disaggregated-coding-agent to triple concurrent session density on fixed hardware.",
+      "status": "experimental",
+      "capabilities": [
+        "predicted-latency-routing",
+        "precise-prefix-cache-routing",
+        "tiered-prefix-cache",
+        "session-aware-routing",
+        "agentic-api",
+        "pod-snapshot"
+      ],
+      "modes": {
+        "simulator": {
+          "supported": false
+        },
+        "live": {
+          "supported": true,
+          "reference_environment": {
+            "platform": "GKE 1.32+ with Agent Substrate (fixed 4-slot ateworker-gvisor pool), llm-d-router, and xplane",
+            "accelerators": [
+              "8x NVIDIA A100-SXM4-40GB GPUs (2x TP=4 replicas)"
+            ],
+            "engines": [
+              "vLLM v0.31.0 (OffloadingConnector, Host-DRAM KV offload)"
+            ],
+            "model": "Qwen/Qwen3-32B"
+          }
+        }
+      },
+      "links": {
+        "guides": [
+          "https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate",
+          "https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate/modelserver",
+          "https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate/router",
+          "https://github.com/llm-d/llm-d/tree/main/guides/predicted-latency-routing",
+          "https://github.com/llm-d/llm-d/tree/main/guides/precise-prefix-cache-routing",
+          "https://github.com/llm-d/llm-d/tree/main/guides/tiered-prefix-cache",
+          "https://github.com/agent-substrate/substrate",
+          "https://github.com/ai-on-gke/substrate-gke",
+          "https://github.com/agent-substrate/env"
+        ]
+      },
+      "maintainers": [
+        "liu-cong"
+      ]
     }
   ]
 }
