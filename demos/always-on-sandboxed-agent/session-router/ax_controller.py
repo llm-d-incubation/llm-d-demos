@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import json
 import math
 import os
+import pathlib
 import re
 import ssl
 import time
@@ -29,6 +30,7 @@ from server import (
 
 _TOOLSET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _DEFAULT_HERMES_TOOLSETS: tuple[str, ...] = ("terminal", "file")
+_VALID_AI_GATEWAYS: tuple[str, ...] = ("none", "kong", "litellm")
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,10 @@ class AXConfig:
     actor_port: int = 80
     router_connect_url: str = ""
     command_timeout: float = 120.0
+    ai_gateway: str = "none"
+    model_base_url: str = ""
+    ai_gateway_api_key: str = ""
+    ai_gateway_key_file: str = "/var/run/secrets/ai-gateway/AI_GATEWAY_API_KEY"
 
     def __post_init__(self) -> None:
         if not (1 <= self.actor_port <= 65535):
@@ -59,11 +65,28 @@ class AXConfig:
             raise RouterValidationError("AX_BIN must not be empty")
         if not math.isfinite(self.command_timeout) or self.command_timeout <= 0:
             raise RouterValidationError(f"AX_COMMAND_TIMEOUT_SECONDS must be finite and > 0, got {self.command_timeout!r}")
+        if self.ai_gateway not in _VALID_AI_GATEWAYS:
+            raise RouterValidationError(f"AI_GATEWAY must be one of {_VALID_AI_GATEWAYS}, got {self.ai_gateway!r}")
+        if self.model_base_url and any(c.isspace() for c in self.model_base_url):
+            raise RouterValidationError(f"Invalid MODEL_BASE_URL: {self.model_base_url!r}")
+        if any(c in ("\r", "\n") for c in self.ai_gateway_api_key):
+            raise RouterValidationError("Invalid control character in AI_GATEWAY_API_KEY")
         if self.hermes_toolsets:
             deduped_ts = list(dict.fromkeys(str(t).strip() for t in self.hermes_toolsets))
             if any(not t or not _TOOLSET_NAME_RE.fullmatch(t) for t in deduped_ts):
                 raise RouterValidationError(f"Invalid HERMES_TOOLSETS: {self.hermes_toolsets!r}")
             object.__setattr__(self, "hermes_toolsets", tuple(deduped_ts))
+
+    def resolve_ai_gateway_api_key(self) -> str:
+        if self.ai_gateway_api_key.strip():
+            return self.ai_gateway_api_key.strip()
+        if self.ai_gateway_key_file:
+            p = pathlib.Path(self.ai_gateway_key_file)
+            if p.is_file():
+                val = p.read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+        return ""
 
     def connect_base_url(self, router_base_url: str) -> str:
         raw = self.router_connect_url.strip().rstrip("/")
@@ -107,6 +130,10 @@ class AXConfig:
             actor_port=_num(src, "ACTOR_PORT", 80, int),
             router_connect_url=src.get("ROUTER_CONNECT_URL", "").strip(),
             command_timeout=_num(src, "AX_COMMAND_TIMEOUT_SECONDS", 120.0, float),
+            ai_gateway=_env_or_default("AI_GATEWAY", "none").lower(),
+            model_base_url=src.get("MODEL_BASE_URL", "").strip(),
+            ai_gateway_api_key=src.get("AI_GATEWAY_API_KEY", "").strip(),
+            ai_gateway_key_file=_env_or_default("AI_GATEWAY_KEY_FILE", "/var/run/secrets/ai-gateway/AI_GATEWAY_API_KEY"),
         )
 
 
@@ -544,6 +571,13 @@ class AXController(ActorController):
                     ("OPENCODE_SESSIONS_FILE", "/workspace/.opencode-sessions.json"),
                     ("API_SERVER_PORT", str(self._ax_cfg.actor_port)),
                 ]
+        if self._ax_cfg.ai_gateway != "none":
+            if self._ax_cfg.model_base_url:
+                env.append(("MODEL_BASE_URL", self._ax_cfg.model_base_url))
+            gw_key = self._ax_cfg.resolve_ai_gateway_api_key()
+            if gw_key:
+                env.append(("OPENAI_API_KEY", gw_key))
+                env.append(("AI_GATEWAY_API_KEY", gw_key))
         manifest = render_ax_task_yaml(
             atespace=self._cfg.atespace,
             task_name=actor_name,

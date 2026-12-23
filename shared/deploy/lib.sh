@@ -337,3 +337,404 @@ sync_tracelab_configmap() {
   echo "       Set TRACELAB_DATASET_FILE=/path/to/replay_sessions.jsonl (or pre-create the ConfigMap)." >&2
   exit 1
 }
+
+# validate_ai_gateway [gateway_value] [usage_fn]
+# Enforces AI_GATEWAY in {none, kong, litellm}. Fails fast on empty, whitespace,
+# or unsupported values. Exports AI_GATEWAY on success.
+validate_ai_gateway() {
+  local value="${1:-${AI_GATEWAY:-}}"
+  local usage_fn="${2:-usage}"
+  value="$(trim_ws "${value}")"
+
+  if [[ -z "${value}" ]]; then
+    echo "ERROR: AI_GATEWAY must not be empty (supported: none, kong, litellm)" >&2
+    if declare -F "${usage_fn}" >/dev/null 2>&1; then
+      "${usage_fn}" >&2
+    fi
+    exit 1
+  fi
+
+  case "${value}" in
+    none|kong|litellm)
+      AI_GATEWAY="${value}"
+      export AI_GATEWAY
+      ;;
+    *)
+      echo "ERROR: unsupported AI_GATEWAY '${value}' (supported: none, kong, litellm)" >&2
+      if declare -F "${usage_fn}" >/dev/null 2>&1; then
+        "${usage_fn}" >&2
+      fi
+      exit 1
+      ;;
+  esac
+}
+
+# ai_gateway_host <gw> <gw_ns> <llmd_ns>
+# Prints the in-cluster Service hostname for the selected inference target.
+ai_gateway_host() {
+  if [[ $# -lt 3 ]]; then
+    echo "ERROR: usage: ai_gateway_host <none|kong|litellm> <gw_ns> <llmd_ns>" >&2
+    exit 1
+  fi
+  local gw gw_ns llmd_ns
+  gw="$(trim_ws "$1")"
+  gw_ns="$(trim_ws "$2")"
+  llmd_ns="$(trim_ws "$3")"
+
+  validate_ai_gateway "${gw}" ""
+  case "${gw}" in
+    none)
+      if [[ -z "${llmd_ns}" ]]; then
+        echo "ERROR: ai_gateway_host: llmd_ns must not be empty when gw=none" >&2
+        exit 1
+      fi
+      printf 'agent-substrate-epp.%s.svc.cluster.local' "${llmd_ns}"
+      ;;
+    kong)
+      if [[ -z "${gw_ns}" ]]; then
+        echo "ERROR: ai_gateway_host: gw_ns must not be empty when gw=kong" >&2
+        exit 1
+      fi
+      printf 'kong-gateway-proxy.%s.svc.cluster.local' "${gw_ns}"
+      ;;
+    litellm)
+      if [[ -z "${gw_ns}" ]]; then
+        echo "ERROR: ai_gateway_host: gw_ns must not be empty when gw=litellm" >&2
+        exit 1
+      fi
+      printf 'litellm.%s.svc.cluster.local' "${gw_ns}"
+      ;;
+  esac
+}
+
+# ai_gateway_port <gw>
+# Prints the Service port for the selected inference target (80 or 4000).
+ai_gateway_port() {
+  if [[ $# -lt 1 ]]; then
+    echo "ERROR: usage: ai_gateway_port <none|kong|litellm>" >&2
+    exit 1
+  fi
+  local gw
+  gw="$(trim_ws "$1")"
+  validate_ai_gateway "${gw}" ""
+  case "${gw}" in
+    none|kong)
+      printf '80'
+      ;;
+    litellm)
+      printf '4000'
+      ;;
+  esac
+}
+
+# ai_gateway_upstream_url <gw> <gw_ns> <llmd_ns>
+# Prints the canonical OpenAI-compatible /v1 base URL for the selected AI gateway
+# (or direct agent-substrate-epp when gw=none).
+ai_gateway_upstream_url() {
+  if [[ $# -lt 3 ]]; then
+    echo "ERROR: usage: ai_gateway_upstream_url <none|kong|litellm> <gw_ns> <llmd_ns>" >&2
+    exit 1
+  fi
+  local host port
+  host="$(ai_gateway_host "$1" "$2" "$3")" || exit 1
+  port="$(ai_gateway_port "$1")" || exit 1
+  printf 'http://%s:%s/v1' "${host}" "${port}"
+}
+
+# deploy_ai_gateway [--gateway <kong|litellm>] [--namespace <ns>] [--llmd-namespace <ns>] [--model <name>] [--api-key <key>] [--db-password <pass>] [--kube-context <ctx>] [--dry-run]
+# Idempotently installs Kong AI Gateway (kong/ingress v0.24.0) or LiteLLM Proxy
+# (litellm-helm 1.94.1 + PostgreSQL 16 + Redis 7.4-alpine) in front of llm-d.
+deploy_ai_gateway() {
+  local gw="${AI_GATEWAY:-}"
+  local gw_ns="${AI_GATEWAY_NAMESPACE:-ai-gateway}"
+  local llmd_ns="${LLMD_NAMESPACE:-llm-d-agent-substrate}"
+  local model="${MODEL_NAME:-Qwen/Qwen3-32B}"
+  local api_key="${AI_GATEWAY_API_KEY:-}"
+  local db_user="${LITELLM_DB_USER:-litellm}"
+  local db_password="${LITELLM_DB_PASSWORD:-}"
+  local kube_ctx="${KUBE_CONTEXT:-}"
+  local dry_run="false"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --gateway)
+        if [[ $# -lt 2 || -z "$(trim_ws "${2:-}")" ]]; then
+          echo "ERROR: --gateway requires a value (kong|litellm)" >&2
+          exit 1
+        fi
+        gw="$2"
+        shift 2
+        ;;
+      --namespace|-n)
+        if [[ $# -lt 2 || -z "$(trim_ws "${2:-}")" ]]; then
+          echo "ERROR: $1 requires a non-empty namespace" >&2
+          exit 1
+        fi
+        gw_ns="$2"
+        shift 2
+        ;;
+      --llmd-namespace)
+        if [[ $# -lt 2 || -z "$(trim_ws "${2:-}")" ]]; then
+          echo "ERROR: --llmd-namespace requires a non-empty namespace" >&2
+          exit 1
+        fi
+        llmd_ns="$2"
+        shift 2
+        ;;
+      --model)
+        if [[ $# -lt 2 || -z "$(trim_ws "${2:-}")" ]]; then
+          echo "ERROR: --model requires a non-empty model name" >&2
+          exit 1
+        fi
+        model="$2"
+        shift 2
+        ;;
+      --api-key)
+        api_key="${2:-}"
+        shift 2
+        ;;
+      --db-password)
+        db_password="${2:-}"
+        shift 2
+        ;;
+      --kube-context)
+        kube_ctx="${2:-}"
+        shift 2
+        ;;
+      --dry-run)
+        dry_run="true"
+        shift
+        ;;
+      *)
+        echo "ERROR: deploy_ai_gateway: unknown argument '$1'" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  gw="$(trim_ws "${gw}")"
+  gw_ns="$(trim_ws "${gw_ns}")"
+  llmd_ns="$(trim_ws "${llmd_ns}")"
+  model="$(trim_ws "${model}")"
+  api_key="$(trim_ws "${api_key}")"
+  db_password="$(trim_ws "${db_password}")"
+
+  case "${gw}" in
+    kong|litellm)
+      ;;
+    *)
+      echo "ERROR: deploy_ai_gateway requires --gateway kong|litellm (got '${gw}')" >&2
+      exit 1
+      ;;
+  esac
+
+  local shared_dir
+  shared_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  local gw_vars='${AI_GATEWAY_NAMESPACE} ${LLMD_NAMESPACE} ${MODEL_NAME} ${AI_GATEWAY_API_KEY}'
+
+  if [[ "${dry_run}" == "true" ]]; then
+    if [[ "${gw}" == "kong" ]]; then
+      if [[ -z "${api_key}" ]]; then
+        echo "ERROR: deploy_ai_gateway --gateway kong requires --api-key or AI_GATEWAY_API_KEY" >&2
+        exit 1
+      fi
+      (
+        export AI_GATEWAY_NAMESPACE="${gw_ns}" LLMD_NAMESPACE="${llmd_ns}" MODEL_NAME="${model}" AI_GATEWAY_API_KEY="${api_key}"
+        render_template "${shared_dir}/ai-gateway/kong/gateway.yaml" "${gw_vars}"
+        echo "---"
+        render_template "${shared_dir}/ai-gateway/kong/ai-proxy.yaml" "${gw_vars}"
+        echo "---"
+        render_template "${shared_dir}/ai-gateway/kong/auth-and-ratelimit.yaml" "${gw_vars}"
+        echo "---"
+        render_template "${shared_dir}/ai-gateway/kong/httproute.yaml" "${gw_vars}"
+      )
+    else
+      (
+        export AI_GATEWAY_NAMESPACE="${gw_ns}" LLMD_NAMESPACE="${llmd_ns}" MODEL_NAME="${model}"
+        render_template "${shared_dir}/ai-gateway/litellm/postgres.yaml" '${AI_GATEWAY_NAMESPACE}'
+        echo "---"
+        render_template "${shared_dir}/ai-gateway/litellm/redis.yaml" '${AI_GATEWAY_NAMESPACE}'
+        echo "---"
+        render_template "${shared_dir}/ai-gateway/litellm/values.yaml" '${AI_GATEWAY_NAMESPACE} ${LLMD_NAMESPACE} ${MODEL_NAME}'
+      )
+    fi
+    return 0
+  fi
+
+  require_cmd kubectl helm
+  local kctl=(kubectl)
+  local helm_ctx=()
+  if [[ -n "$(trim_ws "${kube_ctx}")" ]]; then
+    kctl+=(--context="${kube_ctx}")
+    helm_ctx+=(--kube-context "${kube_ctx}")
+  fi
+
+  "${kctl[@]}" create namespace "${gw_ns}" --dry-run=client -o yaml | "${kctl[@]}" apply -f -
+
+  if [[ "${gw}" == "kong" ]]; then
+    if [[ -z "${api_key}" ]]; then
+      echo "ERROR: deploy_ai_gateway --gateway kong requires --api-key or AI_GATEWAY_API_KEY" >&2
+      exit 1
+    fi
+    if ! "${kctl[@]}" get crd gateways.gateway.networking.k8s.io httproutes.gateway.networking.k8s.io >/dev/null 2>&1; then
+      echo "==> Installing Kubernetes Gateway API v1.2.1 CRDs..."
+      "${kctl[@]}" apply -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.2.1/standard-install.yaml
+    fi
+    echo "==> Installing Kong AI Gateway (kong/ingress v0.24.0) into namespace ${gw_ns}..."
+    helm repo add kong https://charts.konghq.com >/dev/null 2>&1 || true
+    helm repo update kong >/dev/null
+    helm "${helm_ctx[@]}" upgrade --install kong kong/ingress \
+      --version 0.24.0 \
+      --namespace "${gw_ns}" \
+      --create-namespace \
+      -f "${shared_dir}/ai-gateway/kong/values.yaml" \
+      --wait --timeout 5m
+
+    echo "==> Applying Kong Gateway, ai-proxy, auth/rate-limiting, and HTTPRoutes in ${gw_ns}..."
+    (
+      export AI_GATEWAY_NAMESPACE="${gw_ns}" LLMD_NAMESPACE="${llmd_ns}" MODEL_NAME="${model}" AI_GATEWAY_API_KEY="${api_key}"
+      render_template "${shared_dir}/ai-gateway/kong/gateway.yaml" "${gw_vars}" | "${kctl[@]}" apply -f -
+      render_template "${shared_dir}/ai-gateway/kong/ai-proxy.yaml" "${gw_vars}" | "${kctl[@]}" apply -f -
+      render_template "${shared_dir}/ai-gateway/kong/auth-and-ratelimit.yaml" "${gw_vars}" | "${kctl[@]}" apply -f -
+      render_template "${shared_dir}/ai-gateway/kong/httproute.yaml" "${gw_vars}" | "${kctl[@]}" apply -f -
+    )
+    return 0
+  fi
+
+  # LiteLLM Proxy deployment path
+  if ! "${kctl[@]}" -n "${gw_ns}" get secret litellm-secrets >/dev/null 2>&1; then
+    if [[ -z "${api_key}" || -z "${db_password}" ]]; then
+      echo "ERROR: Secret/litellm-secrets does not exist in '${gw_ns}'. Set AI_GATEWAY_API_KEY (master-key) and LITELLM_DB_PASSWORD (db-password), or pre-create Secret/litellm-secrets." >&2
+      exit 1
+    fi
+    echo "==> Creating Secret/litellm-secrets in namespace ${gw_ns}..."
+    "${kctl[@]}" -n "${gw_ns}" create secret generic litellm-secrets \
+      --from-literal=master-key="${api_key}" \
+      --from-literal=db-user="${db_user}" \
+      --from-literal=db-password="${db_password}"
+  fi
+
+  echo "==> Applying standalone PostgreSQL 16 and Redis 7.4-alpine in namespace ${gw_ns}..."
+  (
+    export AI_GATEWAY_NAMESPACE="${gw_ns}"
+    render_template "${shared_dir}/ai-gateway/litellm/postgres.yaml" '${AI_GATEWAY_NAMESPACE}' | "${kctl[@]}" apply -f -
+    render_template "${shared_dir}/ai-gateway/litellm/redis.yaml" '${AI_GATEWAY_NAMESPACE}' | "${kctl[@]}" apply -f -
+  )
+  "${kctl[@]}" -n "${gw_ns}" rollout status statefulset/postgres --timeout=180s
+  "${kctl[@]}" -n "${gw_ns}" rollout status deployment/redis --timeout=120s
+
+  local tmp_values
+  tmp_values="$(mktemp -t litellm-values-XXXXXX.yaml)"
+  if ! (
+    export AI_GATEWAY_NAMESPACE="${gw_ns}" LLMD_NAMESPACE="${llmd_ns}" MODEL_NAME="${model}"
+    render_template "${shared_dir}/ai-gateway/litellm/values.yaml" '${AI_GATEWAY_NAMESPACE} ${LLMD_NAMESPACE} ${MODEL_NAME}' > "${tmp_values}"
+  ); then
+    rm -f "${tmp_values}"
+    exit 1
+  fi
+
+  echo "==> Installing LiteLLM Proxy (litellm-helm 1.94.1) into namespace ${gw_ns}..."
+  if ! helm "${helm_ctx[@]}" upgrade --install litellm \
+    oci://ghcr.io/berriai/litellm-helm \
+    --version 1.94.1 \
+    --namespace "${gw_ns}" \
+    --create-namespace \
+    -f "${tmp_values}" \
+    --wait --timeout 5m; then
+    rm -f "${tmp_values}"
+    exit 1
+  fi
+  rm -f "${tmp_values}"
+}
+
+# teardown_ai_gateway [--gateway <none|kong|litellm>] [--namespace <ns>] [--llmd-namespace <ns>] [--model <name>] [--kube-context <ctx>]
+# Idempotently removes Kong AI Gateway or LiteLLM Proxy resources.
+teardown_ai_gateway() {
+  local gw="${AI_GATEWAY:-}"
+  local gw_ns="${AI_GATEWAY_NAMESPACE:-ai-gateway}"
+  local llmd_ns="${LLMD_NAMESPACE:-llm-d-agent-substrate}"
+  local model="${MODEL_NAME:-Qwen/Qwen3-32B}"
+  local kube_ctx="${KUBE_CONTEXT:-}"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --gateway)
+        if [[ $# -lt 2 || -z "$(trim_ws "${2:-}")" ]]; then
+          echo "ERROR: --gateway requires a value (none|kong|litellm)" >&2
+          exit 1
+        fi
+        gw="$2"
+        shift 2
+        ;;
+      --namespace|-n)
+        if [[ $# -lt 2 || -z "$(trim_ws "${2:-}")" ]]; then
+          echo "ERROR: $1 requires a non-empty namespace" >&2
+          exit 1
+        fi
+        gw_ns="$2"
+        shift 2
+        ;;
+      --llmd-namespace)
+        llmd_ns="${2:-}"
+        shift 2
+        ;;
+      --model)
+        model="${2:-}"
+        shift 2
+        ;;
+      --kube-context)
+        kube_ctx="${2:-}"
+        shift 2
+        ;;
+      *)
+        echo "ERROR: teardown_ai_gateway: unknown argument '$1'" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  gw="$(trim_ws "${gw}")"
+  validate_ai_gateway "${gw}" ""
+  if [[ "${gw}" == "none" ]]; then
+    return 0
+  fi
+
+  local shared_dir
+  shared_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  local kctl=(kubectl)
+  local helm_args=(--namespace "${gw_ns}")
+  if [[ -n "$(trim_ws "${kube_ctx}")" ]]; then
+    kctl+=(--context="${kube_ctx}")
+    helm_args+=(--kube-context "${kube_ctx}")
+  fi
+
+  if [[ "${gw}" == "kong" ]]; then
+    echo "==> Removing Kong AI Gateway manifests and Helm release from namespace ${gw_ns}..."
+    if command -v kubectl >/dev/null 2>&1; then
+      (
+        export AI_GATEWAY_NAMESPACE="${gw_ns}" LLMD_NAMESPACE="${llmd_ns}" MODEL_NAME="${model}" AI_GATEWAY_API_KEY="placeholder"
+        local gw_vars='${AI_GATEWAY_NAMESPACE} ${LLMD_NAMESPACE} ${MODEL_NAME} ${AI_GATEWAY_API_KEY}'
+        render_template "${shared_dir}/ai-gateway/kong/httproute.yaml" "${gw_vars}" | "${kctl[@]}" delete --ignore-not-found=true -f - || true
+        render_template "${shared_dir}/ai-gateway/kong/auth-and-ratelimit.yaml" "${gw_vars}" | "${kctl[@]}" delete --ignore-not-found=true -f - || true
+        render_template "${shared_dir}/ai-gateway/kong/ai-proxy.yaml" "${gw_vars}" | "${kctl[@]}" delete --ignore-not-found=true -f - || true
+        render_template "${shared_dir}/ai-gateway/kong/gateway.yaml" "${gw_vars}" | "${kctl[@]}" delete --ignore-not-found=true -f - || true
+      )
+    fi
+    if command -v helm >/dev/null 2>&1; then
+      helm "${helm_args[@]}" uninstall kong >/dev/null 2>&1 || true
+    fi
+    return 0
+  fi
+
+  echo "==> Removing LiteLLM Proxy Helm release, PostgreSQL, and Redis from namespace ${gw_ns}..."
+  if command -v helm >/dev/null 2>&1; then
+    helm "${helm_args[@]}" uninstall litellm >/dev/null 2>&1 || true
+  fi
+  if command -v kubectl >/dev/null 2>&1; then
+    (
+      export AI_GATEWAY_NAMESPACE="${gw_ns}"
+      render_template "${shared_dir}/ai-gateway/litellm/redis.yaml" '${AI_GATEWAY_NAMESPACE}' | "${kctl[@]}" delete --ignore-not-found=true -f - || true
+      render_template "${shared_dir}/ai-gateway/litellm/postgres.yaml" '${AI_GATEWAY_NAMESPACE}' | "${kctl[@]}" delete --ignore-not-found=true -f - || true
+    )
+  fi
+}

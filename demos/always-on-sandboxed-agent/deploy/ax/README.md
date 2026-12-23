@@ -52,8 +52,14 @@ AX mode is harness-agnostic: it works symmetrically with **Hermes** (`hermes-ax`
    ```bash
    export NAMESPACE="${NAMESPACE:-llm-d-agent-substrate}"
    export INTERACTIVE_ATESPACE="${INTERACTIVE_ATESPACE:-agent-hermes-interactive}"
+   export AI_GATEWAY="${AI_GATEWAY:-none}"                  # none | kong | litellm
+   export AI_GATEWAY_NAMESPACE="${AI_GATEWAY_NAMESPACE:-ai-gateway}"
+   source ../../shared/deploy/lib.sh
    export LLMD_HOST="agent-substrate-epp.${NAMESPACE}.svc.cluster.local"
-   export LLMD_BASE_URL="http://${LLMD_HOST}:80/v1"
+   export AI_GATEWAY_HOST="$(ai_gateway_host "${AI_GATEWAY}" "${AI_GATEWAY_NAMESPACE}" "${NAMESPACE}")"
+   export AI_GATEWAY_PORT="$(ai_gateway_port "${AI_GATEWAY}")"
+   export MODEL_BASE_URL="$(ai_gateway_upstream_url "${AI_GATEWAY}" "${AI_GATEWAY_NAMESPACE}" "${NAMESPACE}")"
+   export AI_GATEWAY_API_KEY="${AI_GATEWAY_API_KEY:-none}"  # set gateway key when AI_GATEWAY=kong|litellm
    export MODEL_NAME="${MODEL_NAME:-Qwen/Qwen3-32B}"
    export AX_SERVER_URL="${AX_SERVER_URL:-ax-server.ax-system.svc.cluster.local:8080}"
    export WORKER_REPLICAS="${WORKER_REPLICAS:-4}"
@@ -100,16 +106,19 @@ Run these commands from `demos/always-on-sandboxed-agent` (set `HARNESS_WORKLOAD
    kubectl ate get actor-templates -a "${INTERACTIVE_ATESPACE}"    # wait for GOLDEN TAG (~20 s)
    ```
 
-3. **AX Gateway** ([`gateway.yaml.tmpl`](gateway.yaml.tmpl), HTTP egress on port `80` to `${LLMD_HOST}`; AX `v0.4.0` uses `apply`, while builds after `google/ax#874` use `create`):
+3. **AX Gateway** ([`gateway.yaml.tmpl`](gateway.yaml.tmpl) for direct `llm-d` on port `80`, or [`gateway-ai-gateway-egress.yaml.tmpl`](gateway-ai-gateway-egress.yaml.tmpl) when `AI_GATEWAY=kong|litellm` for Kong `:80` or LiteLLM `:4000`; AX `v0.4.0` uses `apply`, while builds after `google/ax#874` use `create`):
 
    ```bash
+   # Direct llm-d (AI_GATEWAY=none):
    envsubst < deploy/ax/gateway.yaml.tmpl | ax apply -f -
+   # Optional AI Model Gateway (AI_GATEWAY=kong or litellm):
+   # envsubst < deploy/ax/gateway-ai-gateway-egress.yaml.tmpl | ax apply -f -
    ```
 
 4. **Deploy `session-router` + selected frontend:**
 
    ```bash
-   make deploy FRONTEND="${FRONTEND}" CONTROLLER=ax
+   make deploy FRONTEND="${FRONTEND}" CONTROLLER=ax AI_GATEWAY="${AI_GATEWAY}"
    make port-forward FRONTEND="${FRONTEND}"        # opens on http://localhost:8080 (override with LOCAL_PORT=8081)
    ```
 
@@ -165,7 +174,10 @@ kubectl -n "${INTERACTIVE_ATESPACE}" delete workerpool "${HARNESS_WORKLOAD}-work
 | :--- | :--- | :--- |
 | `CONTROLLER` | `substrate` | Set to `ax` to manage sandbox lifecycle with the `ax` CLI |
 | `AX_SERVER_URL` | `""` | `ax-server` gRPC address passed via `--server` |
-| `AX_GATEWAY_NAME` | `llmd-egress` | `ax.io/v1alpha1` `Gateway` bound to every created Task |
+| `AX_GATEWAY_NAME` | `llmd-egress` (`ai-gateway-egress` when `AI_GATEWAY=kong\|litellm`) | `ax.io/v1alpha1` `Gateway` bound to every created Task |
+| `AI_GATEWAY` | `none` | Optional AI Model Gateway (`none`, `kong`, or `litellm`) |
+| `MODEL_BASE_URL` | resolved from `AI_GATEWAY` | OpenAI `/v1` base URL injected into AX Tasks when `AI_GATEWAY != none` |
+| `AI_GATEWAY_KEY_FILE` | `/var/run/secrets/ai-gateway/AI_GATEWAY_API_KEY` | Optional secret file mounted from `Secret/ai-gateway-api-key` for `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY` injection |
 | `AX_BIN` | `ax` | Path or binary name for the `ax` CLI |
 | `AX_APPLY_CMD` | `apply` | Task submit verb (`apply` for AX `v0.4.0`; `create` for builds after `google/ax#874`) |
 | `AX_TASK_COMMANDS` | `""` | Optional JSON string array overriding `spec.commands` for custom harnesses |

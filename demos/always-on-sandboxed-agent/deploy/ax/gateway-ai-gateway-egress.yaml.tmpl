@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# AX Gateway allowing cleartext HTTP egress to an optional in-cluster AI Model
+# Gateway (Kong AI Gateway on port 80 or LiteLLM Proxy on port 4000).
+# Gateways are immutable once created and copied onto each bound Task's
+# Substrate EgressPolicy at task creation.
+#
+# Compute AI_GATEWAY_HOST and AI_GATEWAY_PORT from shared/deploy/lib.sh:
+#   source ../../shared/deploy/lib.sh
+#   export AI_GATEWAY_HOST="$(ai_gateway_host "${AI_GATEWAY}" "${AI_GATEWAY_NAMESPACE:-ai-gateway}" "${NAMESPACE:-llm-d-agent-substrate}")"
+#   export AI_GATEWAY_PORT="$(ai_gateway_port "${AI_GATEWAY}")"
+#   envsubst < deploy/ax/gateway-ai-gateway-egress.yaml.tmpl | ax apply -f -
+# (AX v0.4.0; AX builds after google/ax#874 name the verb `create`.)
+apiVersion: ax.io/v1alpha1
+kind: Gateway
+metadata:
+  name: ai-gateway-egress
+  atespace: ${INTERACTIVE_ATESPACE}
+spec:
+  egress:
+    - http:
+        hostnames: ["${AI_GATEWAY_HOST}"]
+        ports:
+          numbers: [${AI_GATEWAY_PORT}]

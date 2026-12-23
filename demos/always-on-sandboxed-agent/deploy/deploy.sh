@@ -17,17 +17,21 @@ source "${REPO_ROOT}/shared/deploy/lib.sh"
 
 usage() {
   cat <<'EOF'
-Usage: deploy/deploy.sh --frontend <adk-web|kagent|librechat> [--controller <substrate|ax>] [--dry-run | --teardown | --port-forward]
+Usage: deploy/deploy.sh --frontend <adk-web|kagent|librechat> [--controller <substrate|ax>] [--ai-gateway <none|kong|litellm>] [--ai-gateway-namespace <ns>] [--deploy-ai-gateway] [--dry-run | --teardown | --port-forward]
 
-Deploys session-router (substrate or ax) plus the selected frontend (no default frontend).
+Deploys session-router (substrate or ax) plus the selected frontend (no default frontend),
+optionally routing actor inference through Kong AI Gateway or LiteLLM Proxy.
 
 Options:
-  --frontend <name>     Required frontend: adk-web | kagent | librechat
-  --controller <name>   Session router controller: substrate (default) | ax
-  --dry-run             Render manifests to stdout without touching the cluster
-  --teardown            Delete deployed frontend and session-router resources
-  --port-forward        Forward the selected frontend service to LOCAL_PORT (default: 8080)
-  -h, --help            Show this help text
+  --frontend <name>               Required frontend: adk-web | kagent | librechat
+  --controller <name>             Session router controller: substrate (default) | ax
+  --ai-gateway <name>             Optional AI Model Gateway: none (default) | kong | litellm
+  --ai-gateway-namespace <ns>     Namespace for the AI Model Gateway (default: ai-gateway)
+  --deploy-ai-gateway             Also deploy (or tear down) the selected Kong or LiteLLM gateway
+  --dry-run                       Render manifests to stdout without touching the cluster
+  --teardown                      Delete deployed frontend and session-router resources
+  --port-forward                  Forward the selected frontend service to LOCAL_PORT (default: 8080)
+  -h, --help                      Show this help text
 
 Set SKIP_ROUTER=true to deploy or remove only the frontend and leave session-router untouched.
 EOF
@@ -39,12 +43,18 @@ KAGENT_NAMESPACE="${KAGENT_NAMESPACE:-kagent}"
 KAGENT_VERSION="${KAGENT_VERSION:-0.10.7}"
 FRONTEND="${FRONTEND:-}"
 CONTROLLER="${CONTROLLER:-substrate}"
+AI_GATEWAY="${AI_GATEWAY:-none}"
+AI_GATEWAY_NAMESPACE="${AI_GATEWAY_NAMESPACE:-ai-gateway}"
+DEPLOY_AI_GATEWAY="${DEPLOY_AI_GATEWAY:-false}"
+AI_GATEWAY_API_KEY="${AI_GATEWAY_API_KEY:-}"
 SKIP_ROUTER="${SKIP_ROUTER:-false}"
 LOCAL_PORT="${LOCAL_PORT:-8080}"
 
 # Default upstream atespace and template (override INTERACTIVE_ATESPACE / ACTOR_TEMPLATE for another harness).
 INTERACTIVE_ATESPACE="${INTERACTIVE_ATESPACE:-agent-hermes-interactive}"
 USER_ACTOR_TEMPLATE="${ACTOR_TEMPLATE:-}"
+USER_AX_GATEWAY_NAME="${AX_GATEWAY_NAME:-}"
+USER_MODEL_BASE_URL="${MODEL_BASE_URL:-}"
 MODEL_NAME="${MODEL_NAME:-Qwen/Qwen3-32B}"
 GUIDE_NAME="${GUIDE_NAME:-agent-substrate}"
 APP_PART_OF="always-on-sandboxed-agent"
@@ -59,7 +69,6 @@ LIBRECHAT_DOMAIN_SERVER="${LIBRECHAT_DOMAIN_SERVER:-http://localhost:${LOCAL_POR
 GATEWAY_ATE_API_ENDPOINT="${GATEWAY_ATE_API_ENDPOINT:-api.ate-system.svc:443}"
 ATENET_ADDR="${ATENET_ADDR:-atenet-router.ate-system.svc:443}"
 AX_SERVER_URL="${AX_SERVER_URL:-ax-server.ax-system.svc.cluster.local:8080}"
-AX_GATEWAY_NAME="${AX_GATEWAY_NAME:-llmd-egress}"
 AX_APPLY_CMD="${AX_APPLY_CMD:-apply}"
 HERMES_TOOLSETS="${HERMES_TOOLSETS:-terminal,file}"
 
@@ -96,6 +105,28 @@ while [[ $# -gt 0 ]]; do
       CONTROLLER="$2"
       shift 2
       ;;
+    --ai-gateway)
+      if [[ $# -lt 2 ]]; then
+        echo "ERROR: --ai-gateway requires a value (none|kong|litellm)" >&2
+        usage >&2
+        exit 1
+      fi
+      AI_GATEWAY="$2"
+      shift 2
+      ;;
+    --ai-gateway-namespace)
+      if [[ $# -lt 2 || -z "$(trim_ws "${2:-}")" ]]; then
+        echo "ERROR: --ai-gateway-namespace requires a non-empty namespace" >&2
+        usage >&2
+        exit 1
+      fi
+      AI_GATEWAY_NAMESPACE="$2"
+      shift 2
+      ;;
+    --deploy-ai-gateway)
+      DEPLOY_AI_GATEWAY="true"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -109,6 +140,24 @@ while [[ $# -gt 0 ]]; do
 done
 
 require_frontend "${FRONTEND}" usage
+validate_ai_gateway "${AI_GATEWAY}" usage
+
+if [[ "${DEPLOY_AI_GATEWAY}" == "true" && "${AI_GATEWAY}" == "none" ]]; then
+  echo "ERROR: --deploy-ai-gateway requires --ai-gateway kong|litellm (got 'none')" >&2
+  usage >&2
+  exit 1
+fi
+
+AI_GATEWAY_HOST="$(ai_gateway_host "${AI_GATEWAY}" "${AI_GATEWAY_NAMESPACE}" "${NAMESPACE}")"
+AI_GATEWAY_PORT="$(ai_gateway_port "${AI_GATEWAY}")"
+MODEL_BASE_URL="${USER_MODEL_BASE_URL:-$(ai_gateway_upstream_url "${AI_GATEWAY}" "${AI_GATEWAY_NAMESPACE}" "${NAMESPACE}")}"
+if [[ -n "$(trim_ws "${USER_AX_GATEWAY_NAME}")" ]]; then
+  AX_GATEWAY_NAME="$(trim_ws "${USER_AX_GATEWAY_NAME}")"
+elif [[ "${AI_GATEWAY}" == "none" ]]; then
+  AX_GATEWAY_NAME="llmd-egress"
+else
+  AX_GATEWAY_NAME="ai-gateway-egress"
+fi
 
 CONTROLLER="$(trim_ws "${CONTROLLER}")"
 ROUTER_MANIFEST="${SCRIPT_DIR}/session-router.yaml"
@@ -171,11 +220,12 @@ export SESSION_ROUTER_IMAGE LIBRECHAT_IMAGE MONGODB_IMAGE ADK_WEB_IMAGE
 export LIBRECHAT_DOMAIN_CLIENT LIBRECHAT_DOMAIN_SERVER
 export GATEWAY_ATE_API_ENDPOINT ATENET_ADDR
 export CONTROLLER AX_SERVER_URL AX_GATEWAY_NAME AX_APPLY_CMD
+export AI_GATEWAY AI_GATEWAY_NAMESPACE MODEL_BASE_URL AI_GATEWAY_HOST AI_GATEWAY_PORT
 export ACTOR_PORT ROUTER_CONNECT_URL EGRESS_POLICY_PATH HERMES_TOOLSETS
 export WAKE_RETRY_ATTEMPTS WAKE_RETRY_DELAY_SECONDS
 export INTERACTIVE_ATESPACE ACTOR_TEMPLATE ACTOR_TEMPLATES MODEL_NAME GUIDE_NAME
 
-VARS='${NAMESPACE} ${ADK_NAMESPACE} ${KAGENT_NAMESPACE} ${APP_PART_OF} ${LIBRECHAT_CONFIG_MAP} ${SESSION_ROUTER_IMAGE} ${LIBRECHAT_IMAGE} ${MONGODB_IMAGE} ${ADK_WEB_IMAGE} ${LIBRECHAT_DOMAIN_CLIENT} ${LIBRECHAT_DOMAIN_SERVER} ${GATEWAY_ATE_API_ENDPOINT} ${ATENET_ADDR} ${CONTROLLER} ${AX_SERVER_URL} ${AX_GATEWAY_NAME} ${AX_APPLY_CMD} ${ACTOR_PORT} ${ROUTER_CONNECT_URL} ${EGRESS_POLICY_PATH} ${HERMES_TOOLSETS} ${WAKE_RETRY_ATTEMPTS} ${WAKE_RETRY_DELAY_SECONDS} ${INTERACTIVE_ATESPACE} ${ACTOR_TEMPLATE} ${ACTOR_TEMPLATES} ${MODEL_NAME} ${GUIDE_NAME}'
+VARS='${NAMESPACE} ${ADK_NAMESPACE} ${KAGENT_NAMESPACE} ${APP_PART_OF} ${LIBRECHAT_CONFIG_MAP} ${SESSION_ROUTER_IMAGE} ${LIBRECHAT_IMAGE} ${MONGODB_IMAGE} ${ADK_WEB_IMAGE} ${LIBRECHAT_DOMAIN_CLIENT} ${LIBRECHAT_DOMAIN_SERVER} ${GATEWAY_ATE_API_ENDPOINT} ${ATENET_ADDR} ${CONTROLLER} ${AX_SERVER_URL} ${AX_GATEWAY_NAME} ${AX_APPLY_CMD} ${AI_GATEWAY} ${MODEL_BASE_URL} ${ACTOR_PORT} ${ROUTER_CONNECT_URL} ${EGRESS_POLICY_PATH} ${HERMES_TOOLSETS} ${WAKE_RETRY_ATTEMPTS} ${WAKE_RETRY_DELAY_SECONDS} ${INTERACTIVE_ATESPACE} ${ACTOR_TEMPLATE} ${ACTOR_TEMPLATES} ${MODEL_NAME} ${GUIDE_NAME}'
 
 render_kagent_bridge_configmap() {
   require_cmd python3
@@ -203,6 +253,16 @@ PY
 }
 
 if [[ "${MODE}" == "dry-run" ]]; then
+  if [[ "${DEPLOY_AI_GATEWAY}" == "true" ]]; then
+    deploy_ai_gateway \
+      --gateway "${AI_GATEWAY}" \
+      --namespace "${AI_GATEWAY_NAMESPACE}" \
+      --llmd-namespace "${NAMESPACE}" \
+      --model "${MODEL_NAME}" \
+      --api-key "${AI_GATEWAY_API_KEY}" \
+      --dry-run
+    echo "---"
+  fi
   if [[ "${SKIP_ROUTER}" != "true" ]]; then
     render_template "${ROUTER_MANIFEST}" "${VARS}"
     echo "---"
@@ -253,6 +313,13 @@ if [[ "${MODE}" == "teardown" ]]; then
     echo "==> Removing session-router (controller=${CONTROLLER}) from namespace ${NAMESPACE}..."
     render_template "${ROUTER_MANIFEST}" "${VARS}" | kubectl -n "${NAMESPACE}" delete --ignore-not-found=true -f -
   fi
+  if [[ "${DEPLOY_AI_GATEWAY}" == "true" ]]; then
+    teardown_ai_gateway \
+      --gateway "${AI_GATEWAY}" \
+      --namespace "${AI_GATEWAY_NAMESPACE}" \
+      --llmd-namespace "${NAMESPACE}" \
+      --model "${MODEL_NAME}"
+  fi
   exit 0
 fi
 
@@ -261,8 +328,24 @@ if ! kubectl get namespace "${NAMESPACE}" >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ "${FRONTEND}" == "kagent" ]]; then
+if [[ "${FRONTEND}" == "kagent" || "${DEPLOY_AI_GATEWAY}" == "true" ]]; then
   require_cmd helm
+fi
+
+if [[ "${DEPLOY_AI_GATEWAY}" == "true" ]]; then
+  deploy_ai_gateway \
+    --gateway "${AI_GATEWAY}" \
+    --namespace "${AI_GATEWAY_NAMESPACE}" \
+    --llmd-namespace "${NAMESPACE}" \
+    --model "${MODEL_NAME}" \
+    --api-key "${AI_GATEWAY_API_KEY}"
+fi
+
+if [[ "${AI_GATEWAY}" != "none" && -n "$(trim_ws "${AI_GATEWAY_API_KEY}")" ]]; then
+  echo "==> Syncing Secret/ai-gateway-api-key in namespace ${NAMESPACE}..."
+  kubectl -n "${NAMESPACE}" create secret generic ai-gateway-api-key \
+    --from-literal=AI_GATEWAY_API_KEY="${AI_GATEWAY_API_KEY}" \
+    --dry-run=client -o yaml | kubectl apply -f -
 fi
 
 if [[ "${SKIP_ROUTER}" == "true" ]]; then
@@ -307,8 +390,16 @@ case "${FRONTEND}" in
     ;;
 esac
 
-echo "==> Deployment complete (${FRONTEND}, controller=${CONTROLLER}). Open locally on port ${LOCAL_PORT}:"
+echo "==> Deployment complete (${FRONTEND}, controller=${CONTROLLER}, ai-gateway=${AI_GATEWAY}). Open locally on port ${LOCAL_PORT}:"
 echo "    make -C demos/always-on-sandboxed-agent port-forward FRONTEND=${FRONTEND}"
+if [[ "${AI_GATEWAY}" != "none" ]]; then
+  echo "    Inference upstream: ${MODEL_BASE_URL} (egress target ${AI_GATEWAY_HOST}:${AI_GATEWAY_PORT})"
+  if [[ "${CONTROLLER}" == "ax" ]]; then
+    echo "    Ensure AX Gateway '${AX_GATEWAY_NAME}' is applied via deploy/ax/gateway-ai-gateway-egress.yaml.tmpl."
+  else
+    echo "    Ensure ConfigMap/interactive-egress-policy allows HTTP egress to ${AI_GATEWAY_HOST}:${AI_GATEWAY_PORT}."
+  fi
+fi
 if [[ "${FRONTEND}" == "adk-web" ]]; then
   echo "    Open http://localhost:${LOCAL_PORT}/dev-ui/"
 else

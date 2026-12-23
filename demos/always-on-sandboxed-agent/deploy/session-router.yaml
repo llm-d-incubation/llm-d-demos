@@ -11,6 +11,7 @@
 #
 # Expects in the target namespace (`llm-d-agent-substrate` by default):
 #   - Secret `hermes-api-key` (`HERMES_API_KEY`, optional for non-Hermes harnesses)
+#   - Secret `ai-gateway-api-key` (`AI_GATEWAY_API_KEY`, optional; used when `--ai-gateway kong|litellm`)
 #   - ConfigMap `interactive-egress-policy` (`egress-policy.yaml`, required for `CONTROLLER=substrate`)
 #   - SPIFFE ID `spiffe://cluster.local/ns/<namespace>/sa/session-router` on
 #     `atenet-router`'s `--ingress-allowed-spiffe-ids` allowlist
@@ -106,6 +107,12 @@ spec:
               value: "${HERMES_TOOLSETS}"
             - name: MODEL_NAME
               value: "${MODEL_NAME}"
+            - name: AI_GATEWAY
+              value: "${AI_GATEWAY}"
+            - name: MODEL_BASE_URL
+              value: "${MODEL_BASE_URL}"
+            - name: AI_GATEWAY_KEY_FILE
+              value: "/var/run/secrets/ai-gateway/AI_GATEWAY_API_KEY"
             - name: INFERENCE_OBJECTIVE
               value: "premium-traffic"
             - name: SESSION_ID_HEADER
@@ -145,6 +152,9 @@ spec:
             - name: hermes-key
               mountPath: /var/run/secrets/hermes
               readOnly: true
+            - name: ai-gateway-key
+              mountPath: /var/run/secrets/ai-gateway
+              readOnly: true
             - name: egress-policy
               mountPath: /etc/session-router
               readOnly: true
@@ -179,6 +189,12 @@ spec:
             secretName: hermes-api-key
             defaultMode: 0440
             # Optional so non-Hermes templates (e.g., opencode) schedule without hermes-api-key.
+            optional: true
+        - name: ai-gateway-key
+          secret:
+            secretName: ai-gateway-api-key
+            defaultMode: 0440
+            # Optional so AI_GATEWAY=none (or keys baked into ActorTemplate) schedule without this Secret.
             optional: true
         - name: egress-policy
           configMap:

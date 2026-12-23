@@ -1477,3 +1477,52 @@ def test_default_opencode_commands_for_ax(tmp_path: pathlib.Path) -> None:
     assert res_fb.returncode == 0, res_fb.stderr
     serve_data = json.loads(opencode_capture.read_text(encoding="utf-8"))
     assert serve_data == {"argv": ["serve", "--hostname", "0.0.0.0", "--port", "8080"], "HOME": str(ws_dir)}
+
+
+def test_ax_controller_ai_gateway_env_injection_and_validation(tmp_path: pathlib.Path) -> None:
+    with pytest.raises(sr.RouterValidationError):
+        axc.AXConfig(ai_gateway="invalid")
+    with pytest.raises(sr.RouterValidationError):
+        axc.AXConfig(model_base_url="http://kong:80/v1 bad")
+    with pytest.raises(sr.RouterValidationError):
+        axc.AXConfig(ai_gateway_api_key="bad\nkey")
+
+    key_file = tmp_path / "AI_GATEWAY_API_KEY"
+    key_file.write_text("demo-gw-key-from-file\n", encoding="utf-8")
+
+    log_path = tmp_path / "ax-gw.jsonl"
+    fake_ax = _write_fake_ax(tmp_path, log_path)
+    actor_name = sr.derive_actor_name("sess-ax-gw", "hermes-ax")
+
+    async def _run() -> None:
+        cfg = sr.RouterConfig(controller="ax", atespace="agent-hermes", actor_template="hermes-ax")
+        for gw, url in (
+            ("kong", "http://kong-gateway-proxy.ai-gateway.svc.cluster.local:80/v1"),
+            ("litellm", "http://litellm.ai-gateway.svc.cluster.local:4000/v1"),
+        ):
+            ax_cfg = axc.AXConfig.from_env(
+                {
+                    "AX_BIN": str(fake_ax),
+                    "AX_GATEWAY_NAME": "ai-gateway-egress",
+                    "ACTOR_PORT": "8080",
+                    "AI_GATEWAY": gw,
+                    "MODEL_BASE_URL": url,
+                    "AI_GATEWAY_KEY_FILE": str(key_file),
+                }
+            )
+            ctrl = axc.AXController(cfg, ax_config=ax_cfg)
+            await ctrl.create_actor(actor_name, actor_template="hermes-ax")
+
+    asyncio.run(_run())
+    calls = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line]
+    assert len(calls) == 4
+    for idx, expected_url in (
+        (0, "http://kong-gateway-proxy.ai-gateway.svc.cluster.local:80/v1"),
+        (2, "http://litellm.ai-gateway.svc.cluster.local:4000/v1"),
+    ):
+        manifest = calls[idx]["stdin"]
+        assert 'name: "ai-gateway-egress"' in manifest
+        assert f'value: "{expected_url}"' in manifest
+        assert 'name: "OPENAI_API_KEY"' in manifest
+        assert 'name: "AI_GATEWAY_API_KEY"' in manifest
+        assert 'value: "demo-gw-key-from-file"' in manifest
