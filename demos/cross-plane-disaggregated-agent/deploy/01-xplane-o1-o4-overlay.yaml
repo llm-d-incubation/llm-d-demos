@@ -1,0 +1,487 @@
+# SPDX-License-Identifier: Apache-2.0
+# Topology 2 Part 2 Cross-Plane Services & O1-O4 Optimization Overlay:
+# Deploys the custom Go cross-plane services (`infer-gateway`, `tool-executor`,
+# backed by `exec-actor` gVisor actors and `shared/go/tracelab`) alongside `xplane`
+# (ServiceAccount, Deployment with ateapi-http-bridge + xplane, and Service on
+# :8080 data / :9090 admin / :8089 bridge) and enables:
+#   - O1: Actor Suspend on LLM wait (--o1-actor-suspend=true, --suspend-threshold-ms=500)
+#   - O2: SSE Frame-1 delta.tool_calls pre-warming (--o2-frame1-prewarm=true, --prewarm-mode=frame1)
+#   - O3: Stateless tool bypass to topo2-stateless-pool (--o3-stateless-routing=true)
+#   - O4: Proactive max_tokens=1 KV archive & prefetch (--o4-kv-offload=true, --kv-offload-enabled=true)
+#   - TraceLab empirical wait-time estimator mounted via ConfigMap `tracelab-replay-dataset`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: xplane
+  namespace: ${NAMESPACE}
+  labels:
+    app: xplane
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: infer-gateway
+  namespace: ${NAMESPACE}
+  labels:
+    app: infer-gateway
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tool-executor
+  namespace: ${NAMESPACE}
+  labels:
+    app: tool-executor
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xplane-o1-o4-arms
+  namespace: ${NAMESPACE}
+  labels:
+    app: xplane
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+data:
+  baseline.json: |
+    {
+      "actor_suspend_on_llm_wait": false,
+      "frame1_tool_prewarm": false,
+      "stateless_tool_routing": false,
+      "kv_offload_on_tool_wait": false,
+      "session_idle_sleep": false,
+      "session_invoke_kv_prewarm": false,
+      "in_actor_replay": false,
+      "prewarm_mode": "frame1",
+      "suspend_threshold_ms": 500,
+      "kv_offload_threshold_ms": 1500
+    }
+  o1_suspend.json: |
+    {
+      "actor_suspend_on_llm_wait": true,
+      "frame1_tool_prewarm": false,
+      "stateless_tool_routing": false,
+      "kv_offload_on_tool_wait": false,
+      "session_idle_sleep": true,
+      "session_invoke_kv_prewarm": false,
+      "in_actor_replay": false,
+      "prewarm_mode": "frame1",
+      "suspend_threshold_ms": 500,
+      "kv_offload_threshold_ms": 1500
+    }
+  o1_o2_o3_frame1_stateless.json: |
+    {
+      "actor_suspend_on_llm_wait": true,
+      "frame1_tool_prewarm": true,
+      "stateless_tool_routing": true,
+      "kv_offload_on_tool_wait": false,
+      "session_idle_sleep": true,
+      "session_invoke_kv_prewarm": false,
+      "in_actor_replay": false,
+      "prewarm_mode": "frame1",
+      "suspend_threshold_ms": 500,
+      "kv_offload_threshold_ms": 1500
+    }
+  full_cross_plane.json: |
+    {
+      "actor_suspend_on_llm_wait": true,
+      "frame1_tool_prewarm": true,
+      "stateless_tool_routing": true,
+      "kv_offload_on_tool_wait": true,
+      "session_idle_sleep": true,
+      "session_invoke_kv_prewarm": true,
+      "in_actor_replay": false,
+      "prewarm_mode": "frame1",
+      "suspend_threshold_ms": 500,
+      "kv_offload_threshold_ms": 1500,
+      "kv_prefetch_watchdog_wait_ms": 4000
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: infer-gateway
+  namespace: ${NAMESPACE}
+  labels:
+    app: infer-gateway
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: infer-gateway
+  template:
+    metadata:
+      labels:
+        app: infer-gateway
+        app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+    spec:
+      serviceAccountName: infer-gateway
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: infer-gateway
+          image: "${INFER_GATEWAY_IMAGE}"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --addr=:8080
+            - --direct-stream-url=${EPP_URL}
+            - --default-model=${MODEL_NAME}
+            - --dataset-path=/etc/tracelab/replay_sessions.jsonl.gz
+            - --kv-offload-enabled=true
+            - --request-timeout=180s
+          env:
+            - name: AI_GATEWAY_API_KEY
+              value: "${AI_GATEWAY_API_KEY}"
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tracelab-dataset
+              mountPath: /etc/tracelab
+              readOnly: true
+      volumes:
+        - name: tracelab-dataset
+          configMap:
+            name: tracelab-replay-dataset
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: infer-gateway
+  namespace: ${NAMESPACE}
+  labels:
+    app: infer-gateway
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: infer-gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tool-executor
+  namespace: ${NAMESPACE}
+  labels:
+    app: tool-executor
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tool-executor
+  template:
+    metadata:
+      labels:
+        app: tool-executor
+        app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+    spec:
+      serviceAccountName: tool-executor
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: tool-executor
+          image: "${TOOL_EXECUTOR_IMAGE}"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --addr=:8080
+            - --atespace=${ATESPACE}
+            - --atenet-url=https://${ATENET_ADDR}
+            - --router-cert-dir=/run/router-client
+            - --stateless-pool-url=http://topo2-stateless-pool.${NAMESPACE}.svc.cluster.local:8080
+            - --ate-bridge-url=http://xplane.${NAMESPACE}.svc.cluster.local:8089
+            - --ate-token-file=/var/run/ate/token
+            - --dataset-path=/etc/tracelab/replay_sessions.jsonl.gz
+            - --control-timeout=30s
+            - --exec-timeout=120s
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: router-client
+              mountPath: /run/router-client
+              readOnly: true
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+            - name: tracelab-dataset
+              mountPath: /etc/tracelab
+              readOnly: true
+      volumes:
+        - name: router-client
+          projected:
+            sources:
+              - podCertificate:
+                  signerName: podidentity.podcert.ate.dev/identity
+                  keyType: ECDSAP256
+                  credentialBundlePath: credential-bundle.pem
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: router-ca.pem
+        - name: ate-api
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: ca.crt
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token
+        - name: tracelab-dataset
+          configMap:
+            name: tracelab-replay-dataset
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tool-executor
+  namespace: ${NAMESPACE}
+  labels:
+    app: tool-executor
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: tool-executor
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xplane
+  namespace: ${NAMESPACE}
+  labels:
+    app: xplane
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: xplane
+  template:
+    metadata:
+      labels:
+        app: xplane
+        app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+    spec:
+      serviceAccountName: xplane
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: ateapi-http-bridge
+          image: "${ATEAPI_BRIDGE_IMAGE}"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --addr=:8089
+            - --endpoint=${ATE_API_ENDPOINT}
+            - --token-file=/var/run/ate/token
+            - --timeout=30s
+          ports:
+            - name: bridge
+              containerPort: 8089
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: bridge
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+        - name: xplane
+          image: "${XPLANE_IMAGE}"
+          imagePullPolicy: IfNotPresent
+          args:
+            - --addr=:8080
+            - --admin-addr=:9090
+            - --infer-mode=async-gateway
+            - --actor-backend=tool-executor
+            - --kv-backend=session-control
+            - --infer-url=http://infer-gateway.${NAMESPACE}.svc.cluster.local:8080
+            - --tool-url=http://tool-executor.${NAMESPACE}.svc.cluster.local:8080
+            - --session-control-url=http://infer-gateway.${NAMESPACE}.svc.cluster.local:8080
+            - --self-url=http://xplane.${NAMESPACE}.svc.cluster.local:8080
+            - --atespace=${ATESPACE}
+            - --atespaces=${ATESPACE}
+            - --prewarm-mode=frame1
+            - --callback-allowlist=*.${NAMESPACE}.svc.cluster.local,*.${NAMESPACE}.svc
+            - --callback-allow-cidr=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+            - --suspend-threshold-ms=500
+            - --kv-offload-threshold-ms=1500
+            - --o1-actor-suspend=true
+            - --o2-frame1-prewarm=true
+            - --o3-stateless-routing=true
+            - --o4-kv-offload=true
+            - --o5-session-idle=true
+            - --o6-session-kv-prewarm=true
+            - --stop-grace=2s
+            - --control-timeout=15s
+            - --sync-timeout=5m
+            - --drain-delay=2s
+            - --shutdown-grace=25s
+          ports:
+            - name: data
+              containerPort: 8080
+              protocol: TCP
+            - name: admin
+              containerPort: 9090
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+      volumes:
+        - name: ate-api
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: ca.crt
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: xplane
+  namespace: ${NAMESPACE}
+  labels:
+    app: xplane
+    app.kubernetes.io/part-of: cross-plane-disaggregated-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: xplane
+  ports:
+    - name: data
+      port: 8080
+      targetPort: data
+      protocol: TCP
+    - name: admin
+      port: 9090
+      targetPort: admin
+      protocol: TCP
+    - name: bridge
+      port: 8089
+      targetPort: bridge
+      protocol: TCP
