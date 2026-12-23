@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Kong ai-proxy plugin routing OpenAI /v1/chat/completions traffic to llm-d EPP.
+# Explicit :80 on upstream_url prevents Kong's openai driver from defaulting to :443.
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: ai-proxy
+  namespace: ${AI_GATEWAY_NAMESPACE}
+plugin: ai-proxy
+config:
+  route_type: llm/v1/chat
+  model:
+    provider: openai
+    name: "${MODEL_NAME}"
+    options:
+      upstream_url: "http://agent-substrate-epp.${LLMD_NAMESPACE}.svc.cluster.local:80/v1/chat/completions"

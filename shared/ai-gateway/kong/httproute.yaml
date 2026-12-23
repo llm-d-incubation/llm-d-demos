@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# OpenAI-compatible HTTPRoutes exposing /v1/chat/completions and /v1/models on Kong.
+# Preserves caller headers such as X-Session-Id, X-Agent-Session-Id, and
+# x-llm-d-inference-objective while hiding the client `apikey` credential upstream.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ai-chat-completions
+  namespace: ${AI_GATEWAY_NAMESPACE}
+  annotations:
+    konghq.com/plugins: bearer-to-apikey, key-auth, rate-limiting, ai-proxy
+spec:
+  parentRefs:
+    - name: kong
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/chat/completions
+      backendRefs:
+        - name: ai-placeholder
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ai-models
+  namespace: ${AI_GATEWAY_NAMESPACE}
+  annotations:
+    konghq.com/plugins: bearer-to-apikey, key-auth, rate-limiting, ai-models-response
+spec:
+  parentRefs:
+    - name: kong
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/models
+      backendRefs:
+        - name: ai-placeholder
+          port: 80

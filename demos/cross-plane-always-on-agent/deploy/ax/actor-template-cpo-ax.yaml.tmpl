@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+# Parameterized Agent Substrate ActorTemplate for Part 2 Cross-Plane AX mode (`ax.io/v1alpha1`).
+# Works symmetrically for Hermes (`HARNESS_WORKLOAD=hermes ACTOR_TEMPLATE=hermes-ax`),
+# OpenCode (`HARNESS_WORKLOAD=opencode ACTOR_TEMPLATE=opencode-ax`), or any custom
+# OpenAI-compatible harness image with zero preference between harnesses.
+#
+# Extends Part 1's AX sandbox contract (`../always-on-sandboxed-agent/deploy/ax/actor-template-ax.yaml.tmpl`)
+# with Part 2 Plane A cross-plane wiring:
+#   - Routes outbound inference through xplane CPO (`MODEL_BASE_URL=http://cpo.${NAMESPACE}.svc.cluster.local:8085/v1`),
+#     paired with `AX_GATEWAY_NAME=cpo-egress` on `session-router` (`deploy/ax/gateway-cpo-egress.yaml.tmpl`)
+#   - Propagates `OPENAI_API_KEY` / `AI_GATEWAY_API_KEY` (set `AI_GATEWAY_API_KEY=none` when
+#     `AI_GATEWAY=none`, or the Kong/LiteLLM API key when `AI_GATEWAY=kong|litellm`) so
+#     `Authorization: Bearer <key>` passes cleanly from actor -> `cpo:8085` -> AI Model Gateway
+#   - Enables the in-actor replay-retry shim (`CPO_RETRY_ENABLED=true`, `PYTHONPATH=/opt/cpo-shim`)
+#   - Mounts the read-only `cpo-shim` OCI image volume (`actor-shim/Dockerfile`, containing
+#     `cpo_retry_hook.py` and `sitecustomize.py`) at `/opt/cpo-shim` alongside `ax-runner` at `/opt/ax`
+#
+# Apply with:
+#   envsubst < deploy/ax/actor-template-cpo-ax.yaml.tmpl | kubectl ate create actor-template -f -
+metadata:
+  atespace: ${INTERACTIVE_ATESPACE}
+  name: ${ACTOR_TEMPLATE}
+workerSelector:
+  matchLabels:
+    workload: ${HARNESS_WORKLOAD}
+containers:
+  - name: guest
+    image: ${ACTOR_IMAGE}
+    command:
+      - /opt/ax/ax-runner
+    env:
+      - name: HOME
+        value: "/workspace"
+      - name: HERMES_HOME
+        value: "/workspace/.hermes"
+      - name: OPENCODE_CONFIG
+        value: "/workspace/.config/opencode/opencode.json"
+      - name: OPENCODE_SESSIONS_FILE
+        value: "/workspace/.opencode-sessions.json"
+      - name: API_SERVER_HOST
+        value: "0.0.0.0"
+      - name: API_SERVER_PORT
+        value: "8080"
+      - name: API_SERVER_KEY
+        value: "${ACTOR_API_KEY}"
+      - name: MODEL_BASE_URL
+        value: "http://cpo.${NAMESPACE}.svc.cluster.local:8085/v1"
+      - name: OPENAI_API_KEY
+        value: "${AI_GATEWAY_API_KEY}"
+      - name: AI_GATEWAY_API_KEY
+        value: "${AI_GATEWAY_API_KEY}"
+      - name: CPO_RETRY_ENABLED
+        value: "true"
+      - name: PYTHONPATH
+        value: "/opt/cpo-shim"
+      - name: MODEL_NAME
+        value: "${MODEL_NAME}"
+      - name: MAX_TOKENS
+        value: "2048"
+      - name: CONTEXT_LENGTH
+        value: "65536"
+    wakeupProbe:
+      httpGet:
+        path: /readyz
+        port: 80
+    securityContext:
+      capabilities:
+        add:
+          - SETUID
+          - SETGID
+          - CHOWN
+    volumeMounts:
+      - name: workspace
+        mountPath: /workspace
+      - name: egress-trust-bundle
+        mountPath: /run/ate/egress-trust-bundle
+      - name: ax-runner
+        mountPath: /opt/ax
+      - name: cpo-shim
+        mountPath: /opt/cpo-shim
+volumes:
+  - name: workspace
+    durableDir: {}
+  - name: egress-trust-bundle
+    systemInfo:
+      dataSources:
+        - trustBundle:
+            names:
+              - egress-mitm.ate.dev
+              - system-roots.ate.dev
+            path: trust-bundle.pem
+  - name: ax-runner
+    image:
+      reference: ${AX_RUNNER_VOLUME_IMAGE}
+  - name: cpo-shim
+    image:
+      reference: ${CPO_SHIM_VOLUME_IMAGE}
+resources:
+  limits:
+    cpuMillicores: 2000
+    memoryBytes: 2147483648 # 2Gi
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+  goldenSnapshotConfig:
+    mode: GOLDEN_SNAPSHOT_MODE_ENABLED

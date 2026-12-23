@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+# Helm values for Kong AI Gateway in front of llm-d.
+# Chart: kong/ingress v0.24.0 (https://charts.konghq.com)
+# Upstream guide: https://llm-d.ai/docs/operations/integrations/kong
+
+controller:
+  ingressController:
+    image:
+      repository: kong/kubernetes-ingress-controller
+      tag: "3.5.0"
+
+gateway:
+  image:
+    repository: kong
+    tag: "3.9.3"
+  env:
+    database: "off"
+    # Required for KongPlugin/bearer-to-apikey (pre-function calling ngx.req.set_header)
+    # so OpenAI SDK clients using `Authorization: Bearer <key>` authenticate identically
+    # against Kong and LiteLLM. Admin API remains disabled in DB-less mode.
+    untrusted_lua: "on"
+  proxy:
+    # Keep cluster-internal by default; switch to LoadBalancer only when external ingress is required.
+    type: ClusterIP
+    http:
+      enabled: true
+      servicePort: 80
+      containerPort: 8000
+    tls:
+      enabled: false

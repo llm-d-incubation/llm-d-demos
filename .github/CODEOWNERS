@@ -4,4 +4,5 @@
 # Demo-specific owners
 /demos/agentic-serving-fleet/ @seanhorgan @sanjeevrg89 @Bslabe123 @achandrasekar @chcost @AnishShah
 /demos/always-on-sandboxed-agent/ @liu-cong @seanhorgan
+/demos/cross-plane-always-on-agent/ @liu-cong
 

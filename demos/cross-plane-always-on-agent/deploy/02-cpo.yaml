@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: Apache-2.0
+# Cross-Plane Always-On Agent POC: Single-Container `xplane` CPO (Phase 2 Topology 1)
+#
+# Coordinates mid-LLM sandbox suspension, streaming SSE Frame-1 prewarm, and
+# idempotent response replay keyed by `X-Agent-Call-Id` directly in front of
+# upstream `guides/agent-substrate/router` (`agent-substrate-epp:80`) or an
+# optional AI Model Gateway (`--ai-gateway kong|litellm`: Kong `:80` or LiteLLM
+# `:4000`, relaying incoming `Authorization: Bearer <key>` headers verbatim):
+#   - Direct gRPC Agent Substrate control plane (`--actor-backend=ateapi-grpc`,
+#     `--ate-endpoint=${ATE_GRPC_ENDPOINT}`, `--ate-token-file=/var/run/ate/token`,
+#     `--ate-ca-file=/var/run/ate/ca.crt`), eliminating the `ateapi-http-bridge` sidecar.
+#   - Streaming SSE Frame-1 wake (`--prewarm-mode=frame1`) with automatic demand-wake
+#     fallback for non-streaming callers (`stream: false`).
+#   - Predictor-free unconditional mid-LLM suspension (`--unconditional-suspend`,
+#     `--in-actor-replay=true`) with split suspend/resume circuit breakers that exempt
+#     transient `ResourceExhausted` pool-full errors on `ResumeActor`.
+#   - Optional KV offload proxy (`--with-router-predictor` in `deploy.sh`) can be
+#     layered in when testing explicit `SessionControlAPI` archive/prefetch hints.
+#   - Admin & observability APIs (`:9090`) for Prometheus/Grafana and benchmark tools:
+#     `GET/POST /v1alpha/config`, `GET /v1alpha/metrics`, `GET /v1alpha/events`.
+#
+# Expects:
+#   - ServiceAccount `cpo` granted `editor` on `${INTERACTIVE_ATESPACE}` in
+#     Agent Substrate access policy (or sharing `session-router` permissions).
+#   - Namespace label `ate.dev/api-access=true`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-agent
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cpo
+  template:
+    metadata:
+      labels:
+        app: cpo
+        app.kubernetes.io/part-of: cross-plane-always-on-agent
+    spec:
+      serviceAccountName: cpo
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: xplane
+          image: ${XPLANE_IMAGE}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: AI_GATEWAY
+              value: "${AI_GATEWAY}"
+          args:
+            - --addr=:8085
+            - --admin-addr=:9090
+            - --infer-mode=direct-sync
+            - --infer-url=${CPO_INFER_URL}
+            - --actor-backend=${CPO_ACTOR_BACKEND}
+            - --ate-endpoint=${ATE_GRPC_ENDPOINT}
+            - --ate-token-file=/var/run/ate/token
+            - --ate-ca-file=/var/run/ate/ca.crt
+            - --kv-backend=session-control
+            - --session-control-url=${SESSION_CONTROL_URL}
+            - --atespace=${INTERACTIVE_ATESPACE}
+            - --atespaces=${INTERACTIVE_ATESPACE}
+            - --wake-url-template=${WAKE_URL_TEMPLATE}
+            - --in-actor-replay=true
+            - --unconditional-suspend
+            - --prewarm-mode=frame1
+            - --o4-kv-offload=${CPO_KV_OFFLOAD_ENABLED}
+            - --o6-session-kv-prewarm=${CPO_KV_OFFLOAD_ENABLED}
+            - --replay-max-entries=4096
+            - --replay-max-bytes=67108864
+            - --replay-ttl=10m
+            - --drain-delay=2s
+            - --shutdown-grace=25s
+          ports:
+            - name: data
+              containerPort: 8085
+              protocol: TCP
+            - name: admin
+              containerPort: 9090
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: admin
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: ate-api
+              mountPath: /var/run/ate
+              readOnly: true
+      volumes:
+        - name: ate-api
+          projected:
+            sources:
+              - clusterTrustBundle:
+                  signerName: servicedns.podcert.ate.dev/identity
+                  labelSelector:
+                    matchLabels:
+                      podcert.ate.dev/canarying: live
+                  path: ca.crt
+              - serviceAccountToken:
+                  audience: api.ate-system.svc
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpo
+  labels:
+    app: cpo
+    app.kubernetes.io/part-of: cross-plane-always-on-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: cpo
+  ports:
+    - name: data
+      port: 8085
+      targetPort: data
+      protocol: TCP
+    - name: admin
+      port: 9090
+      targetPort: admin
+      protocol: TCP

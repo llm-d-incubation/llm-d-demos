@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# AX Gateway allowing cleartext HTTP egress from sandboxed AX Tasks to the
+# Part 2 xplane Cross-Plane Orchestrator (`cpo.<namespace>.svc.cluster.local:8085`).
+# Gateways are immutable once created and copied onto each bound Task's
+# Substrate EgressPolicy at task creation.
+#
+# Apply with:
+#   envsubst < deploy/ax/gateway-cpo-egress.yaml.tmpl | ax apply -f -
+# (AX v0.4.0; AX builds after google/ax#874 name the verb `create`.)
+apiVersion: ax.io/v1alpha1
+kind: Gateway
+metadata:
+  name: cpo-egress
+  atespace: ${INTERACTIVE_ATESPACE}
+spec:
+  egress:
+    - http:
+        hostnames: ["cpo.${NAMESPACE}.svc.cluster.local"]
+        ports:
+          numbers: [8085]

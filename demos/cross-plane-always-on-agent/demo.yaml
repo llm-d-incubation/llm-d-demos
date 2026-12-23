@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# Demo Catalog Manifest (Schema v1)
+
+schema_version: 1
+id: cross-plane-always-on-agent
+title: Cross-Plane Always-On Agent Optimization
+summary: >
+  Delta overlay on demos/always-on-sandboxed-agent/ adding cross-plane
+  coordination between Agent Substrate and llm-d via single-container xplane
+  (direct ateapi-grpc mid-LLM actor suspend/replay, streaming SSE Frame-1
+  prewarm, split suspend/resume breakers, and optional TraceLab latency
+  predictor proxy) plus an in-actor retry hook to serve 2x-3x more concurrent
+  coding sessions on fixed hardware.
+status: experimental
+
+capabilities:
+  - predicted-latency-routing
+  - precise-prefix-cache-routing
+  - tiered-prefix-cache
+  - session-aware-routing
+  - agentic-api
+  - pod-snapshot
+
+modes:
+  simulator:
+    supported: false
+  live:
+    supported: true
+    reference_environment:
+      platform: "GKE 1.32+ with Agent Substrate (fixed 4-slot ateworker-gvisor pool) + single-container xplane CPO (ateapi-grpc + frame1)"
+      accelerators:
+        - "4x NVIDIA H100 80GB HBM3 GPUs (2x TP=2 replicas)"
+      engines:
+        - "vLLM v0.34.0 (OffloadingConnector, 300 GiB Host-DRAM KV offload)"
+      model: "Qwen/Qwen3-32B"
+
+links:
+  guides:
+    - https://github.com/llm-d/llm-d/tree/main/guides/agent-substrate
+    - https://github.com/llm-d/llm-d/tree/main/guides/predicted-latency-routing
+    - https://github.com/llm-d/llm-d/tree/main/guides/precise-prefix-cache-routing
+    - https://github.com/llm-d/llm-d/tree/main/guides/tiered-prefix-cache
+  upstream:
+    - https://github.com/agent-substrate/substrate
+    - https://github.com/ai-on-gke/substrate-gke
+    - https://github.com/google/ax
+
+maintainers:
+  - liu-cong
