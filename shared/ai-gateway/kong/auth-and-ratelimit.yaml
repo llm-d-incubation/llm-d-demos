@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+# Authentication, rate limiting, Bearer-to-apikey parity, and /v1/models response
+# plugins for Kong AI Gateway in front of llm-d.
+#
+# Plugin execution order (descending priority):
+#   1. bearer-to-apikey (pre-function, priority 1000000) -> moves Bearer token to `apikey` and strips `Authorization`
+#   2. key-auth (priority 1250) -> validates `apikey` against KongConsumer and strips it
+#   3. rate-limiting (priority 910) -> enforces per-consumer request quota
+#   4. ai-proxy (priority 770) or ai-models-response (request-termination, priority 2)
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: bearer-to-apikey
+  namespace: ${AI_GATEWAY_NAMESPACE}
+plugin: pre-function
+config:
+  access:
+    - |
+      local auth = kong.request.get_header("authorization")
+      if auth and not kong.request.get_header("apikey") then
+        local token = string.match(auth, "^[Bb]earer%s+(.+)$")
+        if token and #token > 0 then
+          ngx.req.set_header("apikey", token)
+          ngx.req.clear_header("authorization")
+        end
+      end
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: key-auth
+  namespace: ${AI_GATEWAY_NAMESPACE}
+plugin: key-auth
+config:
+  key_names:
+    - apikey
+  hide_credentials: true
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: rate-limiting
+  namespace: ${AI_GATEWAY_NAMESPACE}
+plugin: rate-limiting
+config:
+  minute: 60
+  policy: local
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongPlugin
+metadata:
+  name: ai-models-response
+  namespace: ${AI_GATEWAY_NAMESPACE}
+plugin: request-termination
+config:
+  status_code: 200
+  content_type: application/json
+  body: '{"object":"list","data":[{"id":"${MODEL_NAME}","object":"model","owned_by":"llm-d"}]}'
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: llm-d-demo-apikey
+  namespace: ${AI_GATEWAY_NAMESPACE}
+  labels:
+    konghq.com/credential: key-auth
+type: Opaque
+stringData:
+  key: "${AI_GATEWAY_API_KEY}"
+---
+apiVersion: configuration.konghq.com/v1
+kind: KongConsumer
+metadata:
+  name: llm-d-demo
+  namespace: ${AI_GATEWAY_NAMESPACE}
+  annotations:
+    kubernetes.io/ingress.class: kong
+username: llm-d-demo
+credentials:
+  - llm-d-demo-apikey

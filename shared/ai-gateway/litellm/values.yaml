@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: Apache-2.0
+# Parameterized Helm values for LiteLLM Proxy in front of llm-d.
+# Chart: oci://ghcr.io/berriai/litellm-helm (validated v1.94.1)
+# Upstream guide: https://llm-d.ai/docs/operations/integrations/litellm
+
+# Single replica enforces strict per-key rpm_limit locally without async replica burst.
+# Increase to 3 for HA when approximate per-key rate limiting is acceptable.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/berriai/litellm-database
+  tag: v1.90.2
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 4000
+
+masterkeySecretName: litellm-secrets
+masterkeySecretKey: master-key
+
+db:
+  deployStandalone: false
+  useExisting: true
+  endpoint: postgres.${AI_GATEWAY_NAMESPACE}.svc.cluster.local
+  database: litellm
+  secret:
+    name: litellm-secrets
+    usernameKey: db-user
+    passwordKey: db-password
+
+proxy_config:
+  model_list:
+    - model_name: "${MODEL_NAME}"
+      litellm_params:
+        model: "hosted_vllm/${MODEL_NAME}"
+        api_base: "http://agent-substrate-epp.${LLMD_NAMESPACE}.svc.cluster.local:80/v1"
+        api_key: "none"
+      model_info:
+        # Explicit token pricing enables spend tracking and virtual key max_budget enforcement.
+        input_cost_per_token: 0.0000001
+        output_cost_per_token: 0.0000003
+  router_settings:
+    redis_host: "redis.${AI_GATEWAY_NAMESPACE}.svc.cluster.local"
+    redis_port: 6379
+  general_settings:
+    master_key: "os.environ/PROXY_MASTER_KEY"
+    store_model_in_db: true
+    # Preserve X-Session-Id, X-Agent-Session-Id, and x-llm-d-inference-objective
+    # so llm-d EPP session-affinity and priority flow control keep working.
+    forward_client_headers_to_llm_api: true
+  litellm_settings:
+    drop_params: true

@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+# google/adk-web (Apache-2.0) running topo2_agent wired directly to upstream
+# llm-d EPP (${EPP_URL}/v1) and upstream agent-substrate/env (`ate-env`) MCP.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: topo2-adk-web
+  namespace: ${ADK_NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: topo2-adk-web
+  namespace: ${ADK_NAMESPACE}
+  labels:
+    app: topo2-adk-web
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: topo2-adk-web
+  template:
+    metadata:
+      labels:
+        app: topo2-adk-web
+        app.kubernetes.io/part-of: disaggregated-coding-agent
+    spec:
+      serviceAccountName: topo2-adk-web
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: adk-web
+          image: "${ADK_WEB_IMAGE}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: LLM_API_BASE
+              value: "${EPP_URL}/v1"
+            - name: LLM_MODEL
+              value: "openai/${MODEL_NAME}"
+            - name: LLM_API_KEY
+              value: "${LLM_API_KEY}"
+            - name: ATE_ENV_URL
+              value: "${ATE_ENV_URL}"
+            - name: ENV_ID
+              value: "${ENV_ID}"
+            - name: MCP_URL
+              value: "${ATE_ENV_URL}/v1alpha/envs/${ENV_ID}/mcp"
+          readinessProbe:
+            httpGet:
+              path: /list-apps
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /list-apps
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: topo2-adk-web
+  namespace: ${ADK_NAMESPACE}
+  labels:
+    app: topo2-adk-web
+    app.kubernetes.io/part-of: disaggregated-coding-agent
+spec:
+  type: ClusterIP
+  selector:
+    app: topo2-adk-web
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      protocol: TCP

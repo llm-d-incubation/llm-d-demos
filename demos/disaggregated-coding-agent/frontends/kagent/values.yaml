@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Per-demo kagent v1.1.0 Helm overlay layered on shared/frontends/kagent/values-base.yaml.
+# Wired directly to upstream llm-d EPP (${EPP_URL}/v1).
+#
+# Notes for kagent v1.1.0 compatibility with shared/frontends/kagent/values-base.yaml:
+# - Chart v1.1.0 defaults providers.openAI.config.apiFormat to `responses`; this
+#   overlay explicitly selects `chatCompletions` for llm-d EPP / vLLM.
+# - Chart v1.1.0 removed bundled Postgres (requires external Postgres connection
+#   Secrets `kagent-postgres-owner` and `kagent-postgres-readwrite` in
+#   ${KAGENT_NAMESPACE}) and replaced per-agent flags with `examples.enabled`.
+# - Enables the built-in `kagent-default` Harness (referencing the namespace
+#   Substrate WorkerPool `kagent-default`) required by Agent.spec.harnessRef.
+providers:
+  default: openAI
+  openAI:
+    provider: OpenAI
+    model: "${MODEL_NAME}"
+    apiKeySecretRef: kagent-openai
+    apiKeySecretKey: OPENAI_API_KEY
+    apiKey: "${LLM_API_KEY}"
+    config:
+      apiFormat: chatCompletions
+      baseUrl: "${EPP_URL}/v1"
+      timeout: 180
+
+examples:
+  enabled: false
+
+harnesses:
+  enabled: true
+  kagent:
+    enabled: true
+  codex:
+    enabled: false
+  claude:
+    enabled: false

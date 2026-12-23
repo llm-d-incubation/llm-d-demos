@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Gateway API v1.2.1 resources and fail-closed placeholder Service for Kong AI Gateway.
+# Render with: AI_GATEWAY_NAMESPACE=ai-gateway envsubst < shared/ai-gateway/kong/gateway.yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: kong
+  annotations:
+    konghq.com/gatewayclass-unmanaged: "true"
+spec:
+  controllerName: konghq.com/kic-gateway-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: kong
+  namespace: ${AI_GATEWAY_NAMESPACE}
+spec:
+  gatewayClassName: kong
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+# Selector-less Service used as the HTTPRoute backendRef so requests fail closed
+# with HTTP 503 if KongPlugin/ai-proxy or KongPlugin/ai-models-response is absent.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ai-placeholder
+  namespace: ${AI_GATEWAY_NAMESPACE}
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP
